@@ -3,7 +3,6 @@ import { CommonModule } from '@angular/common';
 import { RouterOutlet, RouterLink, RouterLinkActive, Router, NavigationEnd } from '@angular/router';
 import { AuthService } from './core/services/auth.service';
 import { FacilityService } from './core/services/facility.service';
-import { IntegrationService } from './core/services/integration.service';
 import { filter } from 'rxjs';
 
 @Component({
@@ -26,49 +25,12 @@ import { filter } from 'rxjs';
         </div>
 
         <nav class="nav">
-          <a routerLink="/dashboard" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">⬡</span> Dashboard
-          </a>
-          <a routerLink="/meetings" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}" class="nav-item">
-            <span class="nav-icon">◈</span> Meetings
-          </a>
-          <a routerLink="/meetings/upload" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">↑</span> Upload
-          </a>
           <a routerLink="/tasks" routerLinkActive="active" class="nav-item">
             <span class="nav-icon">▦</span> Task Board
           </a>
           <a routerLink="/notes" routerLinkActive="active" class="nav-item">
             <span class="nav-icon">✎</span> Notes
           </a>
-          <a routerLink="/standup" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">⚡</span> Standup
-          </a>
-          <a routerLink="/report" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">📊</span> Daily Report
-          </a>
-          <a routerLink="/calendar" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">📅</span> Calendar
-          </a>
-
-          <div class="nav-group-separator" style="height: 1px; background: var(--border); margin: 12px 0;"></div>
-
-          <a routerLink="/integrations" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">⊕</span> Integrations
-            <span class="nav-badge" *ngIf="connectedCount() > 0" style="margin-left:auto; background:var(--accent); color:#fff; border-radius:10px; font-size:9px; font-weight:700; padding:2px 7px; min-width:18px; text-align:center;">{{ connectedCount() }}</span>
-          </a>
-
-          <!-- Extension Token -->
-          <div class="token-card" *ngIf="isLoggedIn()">
-            <div class="token-label">🎙 Extension Token</div>
-            <div class="token-desc">Copy this into the Meet Recorder extension to upload recordings directly.</div>
-            <div class="token-box">
-              <span class="token-value">{{ maskedToken() }}</span>
-              <button class="token-copy-btn" (click)="copyToken()" [class.copied]="tokenCopied()">
-                {{ tokenCopied() ? '✓' : 'Copy' }}
-              </button>
-            </div>
-          </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -76,7 +38,7 @@ import { filter } from 'rxjs';
             <div class="user-avatar">{{ initials() }}</div>
             <div>
               <div class="user-name">{{ user()?.first_name || user()?.email }}</div>
-              <div class="user-plan">{{ user()?.plan | uppercase }} PLAN</div>
+              <div class="user-plan">{{ user()?.email }}</div>
             </div>
           </div>
           <button class="logout-btn" (click)="logout()">Sign Out</button>
@@ -133,15 +95,6 @@ import { filter } from 'rxjs';
     .main-content { margin-left:220px; flex:1; padding:48px 48px 48px 40px; min-height:100vh; }
     .main-content.full-width { margin-left:0; padding:0; }
 
-    /* Extension token card */
-    .token-card { margin-top:8px; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:12px; }
-    .token-label { font-size:11px; font-weight:600; color:var(--text); margin-bottom:4px; font-family:var(--mono); }
-    .token-desc { font-size:10px; color:var(--muted); line-height:1.5; margin-bottom:10px; }
-    .token-box { display:flex; align-items:center; gap:6px; background:var(--surface); border:1px solid var(--border); border-radius:7px; padding:6px 8px; }
-    .token-value { flex:1; font-family:var(--mono); font-size:10px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:0.5px; }
-    .token-copy-btn { flex-shrink:0; background:var(--accent); color:#fff; border:none; border-radius:5px; padding:3px 10px; font-family:var(--sans); font-size:10px; font-weight:600; cursor:pointer; transition:all 0.15s; white-space:nowrap; }
-    .token-copy-btn.copied { background:var(--green); }
-    .token-copy-btn:hover { opacity:0.85; }
   `],
 })
 export class AppComponent {
@@ -149,25 +102,6 @@ export class AppComponent {
   user = this.auth.user;
   selectedFacility = this.facilityService.selectedFacility;
   isFacilityPage = signal(false);
-  connectedCount = signal(0);
-  tokenCopied = signal(false);
-
-  // Show first 10 + last 6 chars of token, rest masked
-  maskedToken = computed(() => {
-    const t = this.auth.getAccessToken();
-    if (!t) return '';
-    if (t.length <= 20) return t;
-    return t.slice(0, 10) + '••••••••' + t.slice(-6);
-  });
-
-  copyToken() {
-    const token = this.auth.getAccessToken();
-    if (!token) return;
-    navigator.clipboard.writeText(token).then(() => {
-      this.tokenCopied.set(true);
-      setTimeout(() => this.tokenCopied.set(false), 2000);
-    });
-  }
 
   initials = computed(() => {
     const u = this.auth.user();
@@ -180,29 +114,12 @@ export class AppComponent {
   constructor(
     private auth: AuthService,
     private facilityService: FacilityService,
-    private integrationService: IntegrationService,
     private router: Router
   ) {
     this.router.events.pipe(
       filter(event => event instanceof NavigationEnd)
     ).subscribe((event: any) => {
       this.isFacilityPage.set(event.url.includes('/facilities'));
-      
-      // Update integration count when navigating
-      if (this.isLoggedIn() && !this.isFacilityPage()) {
-        this.updateConnectedCount();
-      }
-    });
-  }
-
-  private updateConnectedCount() {
-    this.integrationService.getStatus().subscribe({
-      next: (status) => {
-        let count = 0;
-        if (status.google?.connected) count++;
-        if (status.microsoft?.connected) count++;
-        this.connectedCount.set(count);
-      }
     });
   }
 

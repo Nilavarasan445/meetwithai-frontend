@@ -122,7 +122,7 @@ export class FacilityListComponent implements OnInit {
 
   selectFacility(facility: Facility) {
     this.facilityService.setSelectedFacility(facility);
-    this.router.navigate(['/dashboard']);
+    this.router.navigate(['/tasks']);
   }
 
   createFacility() {

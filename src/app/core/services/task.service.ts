@@ -12,9 +12,8 @@ export class TaskService {
   private facilityService = inject(FacilityService);
   constructor(private http: HttpClient) {}
 
-  getTasks(meetingId?: number, status?: TaskStatus): Observable<PaginatedResponse<Task>> {
+  getTasks(status?: TaskStatus): Observable<PaginatedResponse<Task>> {
     let params = new HttpParams();
-    if (meetingId) params = params.set('meeting', meetingId.toString());
     if (status) params = params.set('status', status);
     
     const facilityId = this.facilityService.getSelectedFacilityId();

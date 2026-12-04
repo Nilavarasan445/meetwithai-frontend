@@ -13,7 +13,7 @@ import { AuthService } from '../../../core/services/auth.service';
       <div class="auth-card">
         <div class="brand">◈ MeetAI</div>
         <h2>Create your account</h2>
-        <p class="subtitle">Start turning meetings into action</p>
+        <p class="subtitle">Organize your team's tasks and notes</p>
         <div *ngIf="error" class="error-msg">{{ error }}</div>
         <form (ngSubmit)="onSubmit()">
           <div class="row-2">

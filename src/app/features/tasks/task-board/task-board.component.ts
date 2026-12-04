@@ -1,7 +1,6 @@
 import { Component, OnInit, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { TaskService } from '../../../core/services/task.service';
 import { Task, TaskStatus } from '../../../core/models/models';
 
@@ -10,7 +9,7 @@ interface Column { status: TaskStatus; label: string; color: string; }
 @Component({
   selector: 'app-task-board',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule],
   template: `
     <div class="page">
 
@@ -18,7 +17,7 @@ interface Column { status: TaskStatus; label: string; color: string; }
       <div class="page-header">
         <div>
           <h1>Task Board</h1>
-          <p class="subtitle">{{ tasks().length }} tasks across all meetings</p>
+          <p class="subtitle">{{ tasks().length }} tasks in this workspace</p>
         </div>
         <button class="btn-primary" (click)="openCreate()">+ New Task</button>
       </div>
@@ -60,11 +59,6 @@ interface Column { status: TaskStatus; label: string; color: string; }
               [class.dragging]="draggingTask()?.id === t.id"
               (click)="openEdit(t)"
             >
-              <!-- Meeting ref -->
-              <div class="meeting-ref" *ngIf="t.meeting_title" (click)="$event.stopPropagation()">
-                <a [routerLink]="['/meetings', t.meeting]">↳ {{ t.meeting_title }}</a>
-              </div>
-
               <!-- Title -->
               <div class="card-title">{{ t.title }}</div>
 
@@ -234,8 +228,6 @@ interface Column { status: TaskStatus; label: string; color: string; }
     .task-card:active { cursor:grabbing; }
     .task-card.dragging { opacity:0.4; transform:rotate(1deg); }
 
-    .meeting-ref { font-size:10px; color:var(--muted); margin-bottom:6px; font-family:var(--mono); }
-    .meeting-ref a { color:var(--accent); text-decoration:none; }
 
     .card-title { color:var(--text); font-size:13px; font-weight:500; line-height:1.4; margin-bottom:5px; }
     .card-desc { color:var(--muted); font-size:11px; line-height:1.5; margin-bottom:8px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
