@@ -104,6 +104,27 @@ export interface Task {
   updated_at: string;
 }
 
+export type EventColor = 'teal' | 'blue' | 'violet' | 'pink' | 'orange' | 'green' | 'slate';
+export const EVENT_COLORS: EventColor[] = ['teal', 'blue', 'violet', 'pink', 'orange', 'green', 'slate'];
+
+export interface CalendarEvent {
+  id: number;
+  facility: number;
+  title: string;
+  description: string;
+  location: string;
+  /** ISO datetimes. All-day events run from midnight of the first day to midnight of the last day. */
+  start: string;
+  end: string;
+  all_day: boolean;
+  color: EventColor;
+  created_by: number;
+  created_by_detail: UserSummary;
+  can_edit: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export type NoteColor = 'default' | 'yellow' | 'green' | 'blue' | 'purple' | 'red';
 
 export interface Note {

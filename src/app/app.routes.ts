@@ -3,7 +3,7 @@ import { authGuard } from './core/guards/auth.guard';
 import { facilityGuard } from './core/guards/facility.guard';
 
 export const routes: Routes = [
-  { path: '', redirectTo: '/tasks', pathMatch: 'full' },
+  { path: '', redirectTo: '/dashboard', pathMatch: 'full' },
   {
     path: 'auth',
     loadChildren: () => import('./features/auth/auth.routes').then((m) => m.authRoutes),
@@ -14,6 +14,12 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () =>
       import('./features/facilities/facility-list.component').then((m) => m.FacilityListComponent),
+  },
+  {
+    path: 'dashboard',
+    title: 'Dashboard · MeetAI',
+    canActivate: [authGuard, facilityGuard],
+    loadComponent: () => import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent),
   },
   {
     path: 'tasks',
@@ -44,5 +50,5 @@ export const routes: Routes = [
     canActivate: [authGuard, facilityGuard],
     loadComponent: () => import('./features/team/team.component').then((m) => m.TeamComponent),
   },
-  { path: '**', redirectTo: '/tasks' },
+  { path: '**', redirectTo: '/dashboard' },
 ];

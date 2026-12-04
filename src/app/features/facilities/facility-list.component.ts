@@ -184,7 +184,7 @@ export class FacilityListComponent implements OnInit {
 
   open(f: Facility) {
     this.facilities.select(f);
-    this.router.navigate(['/tasks']);
+    this.router.navigate(['/dashboard']);
   }
 
   openCreate() {

@@ -69,6 +69,9 @@ import { ToastsComponent } from './shared/toast';
           </div>
 
           <nav class="nav">
+            <a routerLink="/dashboard" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
+              <app-icon name="home" [size]="18" /> Dashboard
+            </a>
             <a routerLink="/tasks" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
               <app-icon name="board" [size]="18" /> Board
             </a>
@@ -234,7 +237,7 @@ export class AppComponent {
       if (!this.auth.isLoggedIn()) return;
       this.facilities.refresh().subscribe({
         next: () => {
-          const needsWorkspace = ['/tasks', '/notes', '/team', '/discussions'].some((p) => this.url().startsWith(p));
+          const needsWorkspace = ['/dashboard', '/tasks', '/notes', '/team', '/discussions'].some((p) => this.url().startsWith(p));
           if (!this.facilities.selectedFacility() && needsWorkspace) this.router.navigate(['/facilities']);
         },
       });

@@ -73,7 +73,7 @@ export class LoginComponent {
     this.loading.set(true);
     this.error.set('');
     this.auth.login(this.email.trim(), this.password).subscribe({
-      next: () => this.router.navigate([this.facilities.selectedFacility() ? '/tasks' : '/facilities']),
+      next: () => this.router.navigate([this.facilities.selectedFacility() ? '/dashboard' : '/facilities']),
       error: (err) => {
         this.error.set(err?.status === 400 ? 'That email and password don’t match. Try again.' : apiError(err));
         this.loading.set(false);
