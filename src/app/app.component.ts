@@ -1,131 +1,252 @@
-import { Component, computed, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { RouterOutlet, RouterLink, RouterLinkActive, Router, NavigationEnd } from '@angular/router';
+import { Component, HostListener, computed, effect, inject, signal } from '@angular/core';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
 import { FacilityService } from './core/services/facility.service';
-import { filter } from 'rxjs';
+import { Facility, displayName, initials } from './core/models/models';
+import { IconComponent } from './shared/icon.component';
+import { ToastsComponent } from './shared/toast';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, ToastsComponent],
   template: `
-    <div class="app-shell" [class.auth-mode]="!isLoggedIn() || isFacilityPage()">
-      <!-- Sidebar - only shown when logged in and NOT on facilities page -->
-      <aside class="sidebar" *ngIf="isLoggedIn() && !isFacilityPage()">
-        <div class="brand">◈ MeetAI</div>
-        <div class="brand-sub">INTELLIGENCE PLATFORM</div>
+    <a class="skip-link" href="#main">Skip to content</a>
 
-        <div class="facility-switcher" *ngIf="isLoggedIn() && selectedFacility()">
-          <div class="label">WORKSPACE</div>
-          <div class="current-facility" (click)="switchFacility()">
-            <span class="facility-name">{{ selectedFacility()?.name }}</span>
-            <span class="switch-icon">⇄</span>
+    @if (showShell()) {
+      <div class="shell">
+        <!-- Mobile top bar -->
+        <header class="topbar">
+          <button class="btn btn-ghost btn-icon" (click)="navOpen.set(true)" aria-label="Open menu">
+            <app-icon name="menu" [size]="20" />
+          </button>
+          <span class="topbar-title">{{ workspace()?.name }}</span>
+        </header>
+
+        @if (navOpen()) {
+          <div class="scrim" (click)="navOpen.set(false)" aria-hidden="true"></div>
+        }
+
+        <aside class="sidebar" [class.open]="navOpen()" aria-label="Main">
+          <div class="brand">
+            <span class="logo" aria-hidden="true">M</span>
+            <span class="brand-name">MeetAI</span>
+            <button class="btn btn-ghost btn-icon btn-sm close-nav" (click)="navOpen.set(false)" aria-label="Close menu">
+              <app-icon name="x" />
+            </button>
           </div>
-        </div>
 
-        <nav class="nav">
-          <a routerLink="/tasks" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">▦</span> Task Board
-          </a>
-          <a routerLink="/notes" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">✎</span> Notes
-          </a>
-        </nav>
+          <!-- Workspace switcher -->
+          <div class="switcher">
+            <button class="switcher-btn" (click)="toggleSwitcher($event)"
+                    [attr.aria-expanded]="switcherOpen()" aria-haspopup="menu">
+              <span class="ws-mark" aria-hidden="true">{{ wsInitial() }}</span>
+              <span class="ws-text">
+                <span class="ws-name">{{ workspace()?.name }}</span>
+                <span class="ws-role">{{ roleLabel() }}</span>
+              </span>
+              <app-icon name="chevrons-up-down" [size]="14" class="subtle" />
+            </button>
 
-        <div class="sidebar-footer">
-          <div class="user-info" *ngIf="user()">
-            <div class="user-avatar">{{ initials() }}</div>
-            <div>
-              <div class="user-name">{{ user()?.first_name || user()?.email }}</div>
-              <div class="user-plan">{{ user()?.email }}</div>
-            </div>
+            @if (switcherOpen()) {
+              <div class="menu switcher-menu" role="menu" (click)="$event.stopPropagation()">
+                <div class="menu-label">Workspaces</div>
+                @for (f of facilities.facilities(); track f.id) {
+                  <button class="menu-item" role="menuitem" (click)="switchTo(f)">
+                    <span class="ws-mark sm" aria-hidden="true">{{ f.name[0] }}</span>
+                    <span class="grow">{{ f.name }}</span>
+                    @if (f.id === workspace()?.id) { <app-icon name="check" [size]="14" class="primary" /> }
+                  </button>
+                }
+                <div class="menu-sep"></div>
+                <a class="menu-item" role="menuitem" routerLink="/facilities" (click)="closeMenus()">
+                  <app-icon name="layers" /> All workspaces
+                </a>
+              </div>
+            }
           </div>
-          <button class="logout-btn" (click)="logout()">Sign Out</button>
-        </div>
-      </aside>
 
-      <main class="main-content" [class.full-width]="!isLoggedIn()">
-        <router-outlet></router-outlet>
-      </main>
-    </div>
+          <nav class="nav">
+            <a routerLink="/tasks" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
+              <app-icon name="board" [size]="18" /> Board
+            </a>
+            <a routerLink="/notes" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
+              <app-icon name="note" [size]="18" /> Notes
+            </a>
+            <a routerLink="/team" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
+              <app-icon name="users" [size]="18" /> Team
+              @if (workspace()?.member_count) {
+                <span class="count">{{ workspace()?.member_count }}</span>
+              }
+            </a>
+          </nav>
+
+          <div class="account">
+            <span class="avatar" aria-hidden="true">{{ userInitials() }}</span>
+            <span class="account-text">
+              <span class="account-name">{{ userName() }}</span>
+              <span class="account-email">{{ auth.user()?.email }}</span>
+            </span>
+            <button class="btn btn-ghost btn-icon btn-sm" (click)="auth.logout()" aria-label="Sign out" title="Sign out">
+              <app-icon name="log-out" />
+            </button>
+          </div>
+        </aside>
+
+        <main id="main" class="main" tabindex="-1">
+          <router-outlet />
+        </main>
+      </div>
+    } @else {
+      <main id="main" tabindex="-1"><router-outlet /></main>
+    }
+
+    <app-toasts />
   `,
   styles: [`
-    * { box-sizing:border-box; margin:0; padding:0; }
-    :host { display:block; }
-    .app-shell { display:flex; min-height:100vh; background:var(--bg); }
-    .auth-mode { display:block; }
+    .shell { min-height: 100dvh; }
+    .main { margin-left: 248px; min-height: 100dvh; outline: none; }
+    main:focus { outline: none; }
 
     .sidebar {
-      width:220px; min-height:100vh; background:var(--surface);
-      border-right:1px solid var(--border);
-      display:flex; flex-direction:column;
-      padding:32px 16px; position:fixed; top:0; left:0; bottom:0; z-index:100;
-      font-family:var(--sans);
+      position: fixed; inset: 0 auto 0 0; width: 248px; z-index: var(--z-sidebar);
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 16px 12px; background: var(--surface); border-right: 1px solid var(--border);
     }
-    .brand { color:var(--accent); font-size:20px; font-weight:700; letter-spacing:-1px; font-family:var(--mono); }
-    .brand-sub { color:var(--muted); font-size:9px; letter-spacing:2px; margin-top:2px; margin-bottom:12px; opacity:0.5; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; }
+    .logo {
+      width: 28px; height: 28px; border-radius: 8px; background: var(--primary); color: #fff;
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px;
+    }
+    .brand-name { font-weight: 700; font-size: var(--text-md); letter-spacing: -0.01em; flex: 1; }
+    .close-nav { display: none; }
 
-    .facility-switcher { margin-bottom:24px; padding:12px; background:var(--bg); border:1px solid var(--border); border-radius:10px; cursor:pointer; }
-    .facility-switcher:hover { border-color:var(--accent); }
-    .facility-switcher .label { color:var(--muted); font-size:9px; font-weight:700; letter-spacing:1px; margin-bottom:4px; font-family:var(--mono); }
-    .facility-switcher .current-facility { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-    .facility-switcher .facility-name { color:var(--text); font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .facility-switcher .switch-icon { color:var(--accent); font-size:14px; }
+    .switcher { position: relative; margin-bottom: 12px; }
+    .switcher-btn {
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      padding: 8px; border: 1px solid var(--border); border-radius: var(--radius);
+      background: var(--surface); text-align: left;
+      transition: border-color var(--dur-fast), background var(--dur-fast);
+    }
+    .switcher-btn:hover { background: var(--surface-hover); }
+    .ws-mark {
+      width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--surface-2); border: 1px solid var(--border);
+      font-weight: 700; font-size: 12px; text-transform: uppercase; color: var(--text-2);
+    }
+    .ws-mark.sm { width: 22px; height: 22px; font-size: 10px; border-radius: 6px; }
+    .ws-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+    .ws-name { font-weight: 600; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ws-role { font-size: var(--text-xs); color: var(--text-3); }
+    .switcher-menu { top: calc(100% + 4px); left: 0; right: 0; max-height: 320px; overflow-y: auto; }
+    .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .primary { color: var(--primary); }
+    a.menu-item:hover { text-decoration: none; }
 
-    .nav { display:flex; flex-direction:column; gap:2px; flex:1; }
+    .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
     .nav-item {
-      display:flex; align-items:center; gap:10px;
-      color:var(--muted); font-size:13px; font-weight:500;
-      padding:10px 12px; border-radius:8px; text-decoration:none;
-      border-left:2px solid transparent; transition:all 0.15s;
+      display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px;
+      border-radius: var(--radius); color: var(--text-2); font-weight: 600; font-size: var(--text-base);
+      transition: background var(--dur-fast), color var(--dur-fast);
     }
-    .nav-item:hover { color:var(--text); background:rgba(255,59,92,0.07); }
-    .nav-item.active { color:var(--accent); background:var(--accent-dim); border-left-color:var(--accent); }
-    .nav-icon { opacity:0.6; }
+    .nav-item:hover { background: var(--surface-hover); color: var(--text); text-decoration: none; }
+    .nav-item.active { background: var(--primary-soft); color: var(--primary); }
+    .count {
+      margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+      background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .nav-item.active .count { background: #ccfbf1; color: var(--primary); }
 
-    .sidebar-footer { padding-top:20px; border-top:1px solid var(--border); }
-    .user-info { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
-    .user-avatar { width:32px; height:32px; border-radius:50%; background:var(--accent); display:flex; align-items:center; justify-content:center; color:#fff; font-size:12px; font-weight:700; flex-shrink:0; font-family:var(--mono); }
-    .user-name { color:var(--text); font-size:12px; font-weight:500; }
-    .user-plan { color:var(--muted); font-size:9px; letter-spacing:1px; font-family:var(--mono); }
-    .logout-btn { width:100%; background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:8px; padding:8px; font-family:var(--sans); font-size:11px; cursor:pointer; transition:all 0.15s; }
-    .logout-btn:hover { border-color:var(--accent); color:var(--accent); }
+    .account {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 4px 0 8px; border-top: 1px solid var(--border);
+    }
+    .account-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+    .account-name { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .account-email { font-size: var(--text-xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    .main-content { margin-left:220px; flex:1; padding:48px 48px 48px 40px; min-height:100vh; }
-    .main-content.full-width { margin-left:0; padding:0; }
+    .topbar, .scrim { display: none; }
 
+    @media (max-width: 1023px) {
+      .main { margin-left: 0; }
+      .topbar {
+        display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px;
+        position: sticky; top: 0; z-index: 30;
+        background: rgba(248, 250, 252, 0.9); backdrop-filter: blur(8px);
+        border-bottom: 1px solid var(--border);
+      }
+      .topbar-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sidebar {
+        transform: translateX(-100%); transition: transform var(--dur) var(--ease-out);
+        box-shadow: var(--shadow-lg);
+      }
+      .sidebar.open { transform: none; }
+      .close-nav { display: inline-flex; }
+      .scrim { display: block; position: fixed; inset: 0; z-index: 35; background: rgba(15, 23, 42, 0.35); }
+    }
   `],
 })
 export class AppComponent {
-  isLoggedIn = this.auth.isLoggedIn;
-  user = this.auth.user;
-  selectedFacility = this.facilityService.selectedFacility;
-  isFacilityPage = signal(false);
+  auth = inject(AuthService);
+  facilities = inject(FacilityService);
+  private router = inject(Router);
 
-  initials = computed(() => {
-    const u = this.auth.user();
-    if (!u) return '?';
-    const first = u.first_name?.[0] || '';
-    const last = u.last_name?.[0] || '';
-    return `${first}${last}`.toUpperCase() || u.email[0].toUpperCase();
+  private url = signal(this.router.url);
+  navOpen = signal(false);
+  switcherOpen = signal(false);
+
+  workspace = this.facilities.selectedFacility;
+  showShell = computed(() => {
+    const u = this.url();
+    return this.auth.isLoggedIn() && !!this.workspace() && !u.startsWith('/auth') && !u.startsWith('/facilities');
   });
+  wsInitial = computed(() => this.workspace()?.name?.[0] ?? '?');
+  roleLabel = computed(() => {
+    const r = this.workspace()?.my_role;
+    return r ? r[0].toUpperCase() + r.slice(1) : '';
+  });
+  userName = computed(() => displayName(this.auth.user()));
+  userInitials = computed(() => initials(this.auth.user()));
 
-  constructor(
-    private auth: AuthService,
-    private facilityService: FacilityService,
-    private router: Router
-  ) {
-    this.router.events.pipe(
-      filter(event => event instanceof NavigationEnd)
-    ).subscribe((event: any) => {
-      this.isFacilityPage.set(event.url.includes('/facilities'));
+  constructor() {
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
+      this.url.set((e as NavigationEnd).urlAfterRedirects);
+      this.closeMenus();
+      this.navOpen.set(false);
     });
+
+    // Keep the workspace list fresh whenever someone is signed in. If the selected
+    // workspace disappeared (deleted, or you were removed), send them to pick another.
+    effect(() => {
+      if (!this.auth.isLoggedIn()) return;
+      this.facilities.refresh().subscribe({
+        next: () => {
+          const needsWorkspace = ['/tasks', '/notes', '/team'].some((p) => this.url().startsWith(p));
+          if (!this.facilities.selectedFacility() && needsWorkspace) this.router.navigate(['/facilities']);
+        },
+      });
+    }, { allowSignalWrites: true });
   }
 
-  logout() { this.auth.logout(); }
+  toggleSwitcher(e: Event) {
+    e.stopPropagation();
+    this.switcherOpen.update((v) => !v);
+  }
 
-  switchFacility() {
-    this.router.navigate(['/facilities']);
+  switchTo(f: Facility) {
+    this.facilities.select(f);
+    this.closeMenus();
+    this.navOpen.set(false);
+  }
+
+  closeMenus() { this.switcherOpen.set(false); }
+
+  @HostListener('document:click') onDocClick() { this.closeMenus(); }
+  @HostListener('document:keydown.escape') onEscape() {
+    this.closeMenus();
+    this.navOpen.set(false);
   }
 }

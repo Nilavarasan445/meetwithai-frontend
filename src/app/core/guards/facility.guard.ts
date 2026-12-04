@@ -1,9 +1,10 @@
 import { inject } from '@angular/core';
-import { Router, CanActivateFn } from '@angular/router';
+import { CanActivateFn, Router } from '@angular/router';
 import { FacilityService } from '../services/facility.service';
 
-export const facilityGuard: CanActivateFn = (route, state) => {
-  // Allow access even without facility selected
-  // The services will handle filtering accordingly
-  return true;
+/** Pages that work inside a workspace need one selected; otherwise go pick one. */
+export const facilityGuard: CanActivateFn = () => {
+  const facilities = inject(FacilityService);
+  if (facilities.selectedFacility()) return true;
+  return inject(Router).createUrlTree(['/facilities']);
 };

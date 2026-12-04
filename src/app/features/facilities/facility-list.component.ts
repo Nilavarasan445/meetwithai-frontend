@@ -1,146 +1,210 @@
-import { Component, OnInit, signal, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { FacilityService, Facility } from '../../core/services/facility.service';
+import { AuthService } from '../../core/services/auth.service';
+import { FacilityService } from '../../core/services/facility.service';
+import { Facility, apiError, displayName, initials } from '../../core/models/models';
+import { AutofocusDirective } from '../../shared/autofocus.directive';
+import { IconComponent } from '../../shared/icon.component';
+import { ToastService } from '../../shared/toast';
 
 @Component({
   selector: 'app-facility-list',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule, IconComponent, AutofocusDirective],
   template: `
-    <div class="facility-container">
-      <div class="header">
-        <div class="brand">◈ MeetAI</div>
-        <h1>Select your Workspace</h1>
-        <p class="subtitle">Please select a project/facility to continue</p>
+    <header class="bar">
+      <div class="brand"><span class="logo" aria-hidden="true">M</span> MeetAI</div>
+      <div class="me">
+        <span class="avatar" aria-hidden="true">{{ userInitials() }}</span>
+        <span class="me-name">{{ userName() }}</span>
+        <button class="btn btn-ghost btn-sm" (click)="auth.logout()">
+          <app-icon name="log-out" /> Sign out
+        </button>
       </div>
+    </header>
 
-      <div class="workspace-grid">
-        @for (facility of facilities(); track facility.id) {
-          <div class="workspace-card" (click)="selectFacility(facility)">
-            <div class="icon">{{ facility.name.substring(0, 1).toUpperCase() }}</div>
-            <div class="content">
-              <h3>{{ facility.name }}</h3>
-              <p>{{ facility.description || 'No description provided' }}</p>
-            </div>
-            <div class="arrow">→</div>
-          </div>
+    <div class="page page-narrow">
+      <div class="page-header">
+        <div>
+          <h1>Your workspaces</h1>
+          <p>Each workspace has its own board, notes and team.</p>
+        </div>
+        @if (list().length) {
+          <button class="btn btn-primary" (click)="openCreate()"><app-icon name="plus" /> New workspace</button>
         }
-
-        <div class="workspace-card create-new" (click)="showCreateForm.set(true)">
-          <div class="icon">+</div>
-          <div class="content">
-            <h3>Create New Workspace</h3>
-            <p>Start a new project or facility</p>
-          </div>
-        </div>
       </div>
 
-      @if (showCreateForm()) {
-        <div class="modal">
-          <div class="modal-content">
-            <h2>New Workspace</h2>
-            <div class="field">
-              <label>Name</label>
-              <input type="text" [(ngModel)]="newFacilityName" placeholder="e.g. Acme Project" />
-            </div>
-            <div class="field">
-              <label>Description (Optional)</label>
-              <textarea [(ngModel)]="newFacilityDesc" placeholder="Briefly describe what this is for"></textarea>
-            </div>
-            <div class="actions">
-              <button (click)="showCreateForm.set(false)" class="btn-ghost">Cancel</button>
-              <button (click)="createFacility()" [disabled]="!newFacilityName || creating()" class="btn-primary">
-                {{ creating() ? 'Creating...' : 'Create Workspace' }}
-              </button>
-            </div>
-          </div>
+      @if (!facilities.loaded() && loading()) {
+        <div class="grid">
+          @for (i of [1, 2, 3]; track i) { <div class="skeleton sk-card"></div> }
         </div>
+      } @else if (loadError()) {
+        <div class="alert alert-error" role="alert">
+          <app-icon name="alert" /> {{ loadError() }}
+          <button class="btn btn-sm retry" (click)="load()">Retry</button>
+        </div>
+      } @else if (!list().length) {
+        <div class="card empty">
+          <div class="empty-icon"><app-icon name="layers" [size]="22" /></div>
+          <h3>Create your first workspace</h3>
+          <p>A workspace holds your team's board and notes. You can invite people once it's created.
+             If someone invited you, ask them to check they used <strong>{{ auth.user()?.email }}</strong>.</p>
+          <button class="btn btn-primary" (click)="openCreate()"><app-icon name="plus" /> New workspace</button>
+        </div>
+      } @else {
+        <ul class="grid" role="list">
+          @for (f of list(); track f.id) {
+            <li>
+              <button class="ws-card card" (click)="open(f)">
+                <span class="ws-mark" aria-hidden="true">{{ f.name[0] }}</span>
+                <span class="ws-body">
+                  <span class="ws-name">{{ f.name }}</span>
+                  @if (f.description) { <span class="ws-desc">{{ f.description }}</span> }
+                  <span class="ws-meta">
+                    <span class="badge" [class.badge-primary]="f.my_role !== 'member'">{{ f.my_role }}</span>
+                    <span class="subtle"><app-icon name="users" [size]="13" /> {{ f.member_count }}
+                      {{ f.member_count === 1 ? 'member' : 'members' }}</span>
+                  </span>
+                </span>
+                <app-icon name="arrow-right" class="go" />
+              </button>
+            </li>
+          }
+        </ul>
       }
     </div>
+
+    @if (creating()) {
+      <div class="overlay" (click)="creating.set(false)">
+        <form class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="new-ws-title"
+              (click)="$event.stopPropagation()" (ngSubmit)="create()">
+          <div class="modal-header">
+            <h2 id="new-ws-title">New workspace</h2>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="creating.set(false)" aria-label="Close">
+              <app-icon name="x" />
+            </button>
+          </div>
+          <div class="modal-body">
+            @if (createError()) {
+              <div class="alert alert-error" role="alert"><app-icon name="alert" /> {{ createError() }}</div>
+            }
+            <div class="field">
+              <label class="label" for="ws-name">Name <span class="req">*</span></label>
+              <input id="ws-name" class="input" name="name" [(ngModel)]="name" maxlength="255"
+                     placeholder="e.g. Platform team" required appAutofocus />
+            </div>
+            <div class="field">
+              <label class="label" for="ws-desc">Description</label>
+              <textarea id="ws-desc" class="textarea" name="desc" [(ngModel)]="description" rows="3"
+                        placeholder="What does this team work on?"></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" (click)="creating.set(false)">Cancel</button>
+            <button type="submit" class="btn btn-primary" [disabled]="saving() || !name.trim()">
+              @if (saving()) { <span class="spinner"></span> } Create workspace
+            </button>
+          </div>
+        </form>
+      </div>
+    }
   `,
   styles: [`
-    .facility-container { min-height:100vh; background:var(--bg); padding:80px 20px; font-family:var(--sans); color:var(--text); }
-    .header { max-width:800px; margin:0 auto 60px; text-align:center; }
-    .brand { color:var(--accent); font-size:20px; font-weight:700; margin-bottom:24px; font-family:var(--mono); }
-    h1 { font-family:var(--mono); font-size:42px; font-weight:700; margin-bottom:12px; letter-spacing:-1px; }
-    .subtitle { color:var(--muted); font-size:15px; }
+    .bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      height: 60px; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: var(--text-md); }
+    .logo {
+      width: 28px; height: 28px; border-radius: 8px; background: var(--primary); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+    }
+    .me { display: flex; align-items: center; gap: 10px; }
+    .me-name { font-weight: 600; font-size: var(--text-sm); }
+    @media (max-width: 640px) { .me-name { display: none; } .bar { padding: 0 12px; } }
 
-    .workspace-grid { max-width:800px; margin:0 auto; display:grid; grid-template-columns:1fr; gap:16px; }
-    .workspace-card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; display:flex; align-items:center; cursor:pointer; transition:all 0.2s; position:relative; overflow:hidden; }
-    .workspace-card:hover { border-color:rgba(255,59,92,0.5); background:#1c1c20; transform:translateY(-2px); box-shadow:0 10px 30px rgba(0,0,0,0.4); }
-    .workspace-card .icon { width:56px; height:56px; background:var(--bg); border:1px solid var(--border); border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:700; color:var(--accent); margin-right:24px; flex-shrink:0; font-family:var(--mono); transition:all 0.2s; }
-    .workspace-card:hover .icon { background:var(--accent-dim); border-color:rgba(255,59,92,0.4); }
-    .workspace-card .content h3 { margin:0 0 4px; font-size:16px; font-weight:600; font-family:var(--mono); color:var(--text); }
-    .workspace-card .content p { margin:0; font-size:13px; color:var(--muted); }
-    .workspace-card .arrow { margin-left:auto; font-size:20px; color:var(--muted); opacity:0; transition:all 0.2s; }
-    .workspace-card:hover .arrow { opacity:1; transform:translateX(5px); color:var(--accent); }
-
-    .workspace-card.create-new { border-style:dashed; border-color:var(--border); }
-    .workspace-card.create-new .icon { background:transparent; border:1px dashed var(--border); color:var(--muted); }
-    .workspace-card.create-new:hover { border-color:rgba(255,59,92,0.4); }
-    .workspace-card.create-new:hover .icon { color:var(--accent); border-color:rgba(255,59,92,0.4); border-style:dashed; }
-
-    .modal { position:fixed; inset:0; background:rgba(0,0,0,0.85); backdrop-filter:blur(10px); display:flex; align-items:center; justify-content:center; z-index:100; padding:20px; }
-    .modal-content { background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:40px; width:100%; max-width:480px; box-shadow:0 20px 60px rgba(0,0,0,0.6); }
-    .modal-content h2 { font-family:var(--mono); margin-bottom:32px; font-size:24px; font-weight:700; color:var(--text); }
-    .field { margin-bottom:24px; }
-    label { display:block; color:var(--muted); font-size:11px; letter-spacing:1px; margin-bottom:8px; font-family:var(--mono); }
-    input, textarea { width:100%; background:var(--bg); border:1px solid var(--border); border-radius:9px; padding:14px; color:var(--text); font-family:var(--sans); font-size:13px; outline:none; box-sizing:border-box; transition:border-color 0.15s; }
-    input:focus, textarea:focus { border-color:var(--accent); }
-    textarea { min-height:100px; resize:vertical; }
-    .actions { display:flex; justify-content:flex-end; gap:12px; margin-top:32px; }
-    .btn-primary { background:var(--accent); color:#fff; border:none; border-radius:9px; padding:12px 24px; font-family:var(--sans); font-size:13px; font-weight:600; cursor:pointer; transition:background 0.15s; }
-    .btn-primary:hover { background:#ff1f42; }
-    .btn-primary:disabled { opacity:0.4; cursor:not-allowed; }
-    .btn-ghost { background:transparent; color:var(--muted); border:1px solid var(--border); padding:12px 24px; font-family:var(--sans); font-size:13px; cursor:pointer; border-radius:9px; transition:all 0.15s; }
-    .btn-ghost:hover { background:var(--border); color:var(--text); }
+    .page { padding-top: 40px; }
+    .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+    .sk-card { height: 96px; border-radius: var(--radius-lg); }
+    .ws-card {
+      display: flex; align-items: center; gap: 14px; width: 100%; height: 100%;
+      padding: 16px; text-align: left; transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+    }
+    .ws-card:hover { border-color: var(--primary-soft-border); box-shadow: var(--shadow); }
+    .ws-card:hover .go { color: var(--primary); transform: translateX(2px); }
+    .ws-mark {
+      width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-soft-border);
+      font-weight: 700; font-size: 16px; text-transform: uppercase;
+    }
+    .ws-body { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+    .ws-name { font-weight: 650; font-size: var(--text-md); overflow-wrap: anywhere; }
+    .ws-desc { color: var(--text-2); font-size: var(--text-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .ws-meta { display: flex; align-items: center; gap: 10px; margin-top: 2px; font-size: var(--text-xs); }
+    .ws-meta .subtle { display: inline-flex; align-items: center; gap: 4px; }
+    .badge { text-transform: capitalize; }
+    .go { color: var(--text-3); transition: transform var(--dur-fast), color var(--dur-fast); }
+    .retry { margin-left: auto; }
+    .empty strong { color: var(--text); font-weight: 600; white-space: nowrap; }
   `],
 })
 export class FacilityListComponent implements OnInit {
-  private facilityService = inject(FacilityService);
+  auth = inject(AuthService);
+  facilities = inject(FacilityService);
   private router = inject(Router);
+  private toast = inject(ToastService);
 
-  facilities = signal<Facility[]>([]);
-  showCreateForm = signal(false);
+  list = this.facilities.facilities;
+  loading = signal(true);
+  loadError = signal('');
   creating = signal(false);
+  saving = signal(false);
+  createError = signal('');
+  name = '';
+  description = '';
 
-  newFacilityName = '';
-  newFacilityDesc = '';
+  userName = computed(() => displayName(this.auth.user()));
+  userInitials = computed(() => initials(this.auth.user()));
 
-  ngOnInit() {
-    this.loadFacilities();
-  }
+  ngOnInit() { this.load(); }
 
-  loadFacilities() {
-    this.facilityService.getFacilities().subscribe({
-      next: (data) => this.facilities.set(data.results),
-      error: (err) => console.error('Failed to load facilities', err),
+  @HostListener('document:keydown.escape')
+  onEscape() { this.creating.set(false); }
+
+  load() {
+    this.loading.set(true);
+    this.loadError.set('');
+    this.facilities.refresh().subscribe({
+      next: () => this.loading.set(false),
+      error: (err) => { this.loadError.set(apiError(err, 'Could not load your workspaces.')); this.loading.set(false); },
     });
   }
 
-  selectFacility(facility: Facility) {
-    this.facilityService.setSelectedFacility(facility);
+  open(f: Facility) {
+    this.facilities.select(f);
     this.router.navigate(['/tasks']);
   }
 
-  createFacility() {
-    if (!this.newFacilityName) return;
+  openCreate() {
+    this.name = '';
+    this.description = '';
+    this.createError.set('');
     this.creating.set(true);
-    this.facilityService.createFacility({
-      name: this.newFacilityName,
-      description: this.newFacilityDesc
-    }).subscribe({
-      next: (facility) => {
+  }
+
+  create() {
+    if (!this.name.trim()) return;
+    this.saving.set(true);
+    this.facilities.create({ name: this.name.trim(), description: this.description.trim() }).subscribe({
+      next: (f) => {
+        this.saving.set(false);
         this.creating.set(false);
-        this.showCreateForm.set(false);
-        this.selectFacility(facility);
+        this.toast.show(`Created “${f.name}”`);
+        this.open(f);
       },
-      error: (err) => {
-        console.error('Failed to create facility', err);
-        this.creating.set(false);
-      }
+      error: (err) => { this.createError.set(apiError(err)); this.saving.set(false); },
     });
   }
 }

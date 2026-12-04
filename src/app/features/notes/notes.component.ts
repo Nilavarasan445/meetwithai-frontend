@@ -1,384 +1,468 @@
-import { Component, OnInit, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { FacilityService } from '../../core/services/facility.service';
+import { NoteService } from '../../core/services/note.service';
 import { TaskService } from '../../core/services/task.service';
-import { Note, TaskStatus } from '../../core/models/models';
+import { Member, Note, NoteColor, apiError, displayName, initials } from '../../core/models/models';
+import { AutofocusDirective } from '../../shared/autofocus.directive';
+import { IconComponent } from '../../shared/icon.component';
+import { ToastService } from '../../shared/toast';
+
+interface Editor {
+  id: number | null;
+  content: string;
+  pinned: boolean;
+  color: NoteColor;
+  canEdit: boolean;
+  author: Note['author_detail'] | null;
+  updatedAt: string | null;
+}
 
 @Component({
   selector: 'app-notes',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule, DatePipe, IconComponent, AutofocusDirective],
   template: `
     <div class="page">
       <div class="page-header">
         <div>
           <h1>Notes</h1>
-          <p class="subtitle">{{ notes().length }} notes</p>
+          <p>Shared with everyone in {{ workspaceName() }}.</p>
         </div>
-        <button class="btn-primary" (click)="createNote()">+ New Note</button>
-      </div>
-
-      <div class="notes-grid" *ngIf="notes().length > 0">
-        <div
-          *ngFor="let note of notes()"
-          class="note-card"
-          [class.pinned]="note.pinned"
-          [style.border-color]="note.color !== '#2a2a32' ? note.color + '55' : ''"
-          (click)="openNote(note)"
-        >
-          <div class="pin-badge" *ngIf="note.pinned">📌</div>
-          <div class="note-content">{{ note.content || 'Empty note…' }}</div>
-          <div class="note-footer">
-            <span class="note-date">{{ formatDate(note.updated_at) }}</span>
-            <button class="to-task-btn" (click)="$event.stopPropagation(); quickToTask(note)">→ Task</button>
+        <div class="toolbar">
+          <div class="input-icon search">
+            <app-icon name="search" />
+            <input class="input input-sm" type="search" placeholder="Search notes" aria-label="Search notes"
+                   [ngModel]="query()" (ngModelChange)="query.set($event)" />
           </div>
+          <button class="btn btn-primary" (click)="openNew()"><app-icon name="plus" /> New note</button>
         </div>
       </div>
 
-      <div class="empty-state" *ngIf="notes().length === 0">
-        <div class="empty-icon">✎</div>
-        <p>No notes yet. Create your first note.</p>
-        <button class="btn-primary" (click)="createNote()">+ New Note</button>
-      </div>
-
-      <!-- Note editor modal -->
-      <div class="modal-overlay" *ngIf="activeNote()" (click)="closeNote()">
-        <div class="note-modal" (click)="$event.stopPropagation()">
-          <div class="note-toolbar">
-            <div class="color-picker">
-              <button
-                *ngFor="let c of noteColors"
-                class="color-dot"
-                [style.background]="c"
-                [class.selected]="activeNote()!.color === c"
-                (click)="setColor(c)"
-              ></button>
-            </div>
-            <div class="toolbar-actions">
-              <button class="tool-btn" [class.active]="activeNote()!.pinned" (click)="togglePin()">📌</button>
-              <button class="tool-btn convert-btn" (click)="openConvertModal()">▦ To Task</button>
-              <button class="tool-btn delete-btn" (click)="deleteNote()">🗑</button>
-              <button class="tool-btn" (click)="closeNote()">✕</button>
-            </div>
-          </div>
-          <textarea
-            class="note-textarea"
-            [(ngModel)]="draftContent"
-            (ngModelChange)="onNoteChange()"
-            placeholder="Start typing your note…"
-          ></textarea>
-          <div class="note-statusbar">
-            <span>{{ wordCount() }} words</span>
-            <span [class.saving]="noteSaving()">{{ noteSaving() ? 'Saving…' : 'Auto-saved' }}</span>
-          </div>
+      @if (legacyCount()) {
+        <div class="alert alert-info import" role="status">
+          <app-icon name="download" />
+          <span>You have {{ legacyCount() }} {{ legacyCount() === 1 ? 'note' : 'notes' }} saved only in this browser.
+            Import {{ legacyCount() === 1 ? 'it' : 'them' }} into <strong>{{ workspaceName() }}</strong> so your team can see them.</span>
+          <button class="btn btn-sm btn-primary" (click)="importLegacy()" [disabled]="importing()">
+            @if (importing()) { <span class="spinner"></span> } Import
+          </button>
         </div>
-      </div>
+      }
 
-      <!-- Convert to Task modal -->
-      <div class="modal-overlay" *ngIf="showConvertModal()" (click)="showConvertModal.set(false)">
-        <div class="convert-modal" (click)="$event.stopPropagation()">
-          <div class="modal-header">
-            <h2>Convert to Task</h2>
-            <button class="modal-close" (click)="showConvertModal.set(false)">✕</button>
+      @if (loadError()) {
+        <div class="alert alert-error" role="alert">
+          <app-icon name="alert" /> {{ loadError() }}
+          <button class="btn btn-sm retry" (click)="load()">Retry</button>
+        </div>
+      }
+
+      @if (loading()) {
+        <div class="grid">
+          @for (i of [1, 2, 3, 4]; track i) { <div class="skeleton sk"></div> }
+        </div>
+      } @else if (!notes().length) {
+        <div class="card empty">
+          <div class="empty-icon"><app-icon name="note" [size]="22" /></div>
+          <h3>No notes yet</h3>
+          <p>Keep meeting notes, decisions and how-tos here. Any note can become a task in one click.</p>
+          <button class="btn btn-primary" (click)="openNew()"><app-icon name="plus" /> New note</button>
+        </div>
+      } @else {
+        @for (group of groups(); track group.label) {
+          @if (group.items.length) {
+            @if (groups()[0].items.length) { <h2 class="group-label">{{ group.label }}</h2> }
+            <div class="grid">
+              @for (n of group.items; track n.id) {
+                <button class="note card" [attr.data-color]="n.color" (click)="open(n)">
+                  <span class="note-text">{{ n.content || 'Empty note' }}</span>
+                  <span class="note-foot">
+                    <span class="avatar avatar-sm" aria-hidden="true">{{ ini(n.author_detail) }}</span>
+                    <span class="note-meta">{{ name(n.author_detail) }} · {{ n.updated_at | date: 'MMM d' }}</span>
+                    @if (n.pinned) { <app-icon name="pin" [size]="13" label="Pinned" class="pin" /> }
+                  </span>
+                </button>
+              }
+            </div>
+          }
+        } @empty {}
+        @if (!filtered().length) {
+          <p class="no-match subtle">No notes match “{{ query() }}”.</p>
+        }
+      }
+    </div>
+
+    <!-- Editor -->
+    @if (editor(); as e) {
+      <div class="overlay" (click)="close()">
+        <div class="modal editor" role="dialog" aria-modal="true" aria-label="Note editor" [attr.data-color]="e.color"
+             (click)="$event.stopPropagation()">
+          <div class="editor-bar">
+            @if (e.canEdit) {
+              <button class="btn btn-ghost btn-icon btn-sm" (click)="togglePin()" [attr.aria-pressed]="e.pinned"
+                      [attr.aria-label]="e.pinned ? 'Unpin' : 'Pin'" [title]="e.pinned ? 'Unpin' : 'Pin to top'" [class.on]="e.pinned">
+                <app-icon name="pin" />
+              </button>
+              <div class="colors" role="radiogroup" aria-label="Note colour">
+                @for (c of colors; track c) {
+                  <button class="swatch" role="radio" [attr.data-color]="c" [attr.aria-checked]="e.color === c"
+                          [attr.aria-label]="c" (click)="setColor(c)"></button>
+                }
+              </div>
+            } @else {
+              <span class="badge">Read only · by {{ name(e.author) }}</span>
+            }
+            <span class="spacer"></span>
+            <span class="save-state subtle" aria-live="polite">{{ saveState() }}</span>
+            <button class="btn btn-ghost btn-icon btn-sm" (click)="close()" aria-label="Close"><app-icon name="x" /></button>
           </div>
-          <div class="modal-body">
-            <div class="note-preview">
-              <div class="note-preview-label">From note</div>
-              <div class="note-preview-text">{{ activeNote()?.content }}</div>
-            </div>
-            <div class="field">
-              <label>Task title <span class="req">*</span></label>
-              <input type="text" [(ngModel)]="convertForm.title" class="input" placeholder="Task name" />
-            </div>
-            <div class="field">
-              <label>Description</label>
-              <textarea [(ngModel)]="convertForm.description" class="input textarea" rows="2"></textarea>
-            </div>
-            <div class="field-row">
-              <div class="field">
-                <label>Assigned to</label>
-                <input type="text" [(ngModel)]="convertForm.assigned_to" class="input" placeholder="Name" />
-              </div>
-              <div class="field">
-                <label>Status</label>
-                <select [(ngModel)]="convertForm.status" class="input">
-                  <option value="todo">Todo</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="done">Done</option>
-                </select>
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="field">
-                <label>Due date</label>
-                <input type="date" [(ngModel)]="convertForm.due_date" class="input" />
-              </div>
-              <div class="field">
-                <label>Time estimate (min)</label>
-                <input type="number" [(ngModel)]="convertForm.estimated_minutes" min="0" class="input" placeholder="0" />
-              </div>
-            </div>
-            <div class="error-msg" *ngIf="convertError()">{{ convertError() }}</div>
-            <div class="success-msg" *ngIf="convertSuccess()">✅ Task created! Head to Task Board to view it.</div>
-          </div>
+
+          <textarea class="editor-text" [(ngModel)]="e.content" (ngModelChange)="scheduleSave()" [readonly]="!e.canEdit"
+                    placeholder="Start typing… the first line becomes the task title if you convert it." aria-label="Note text"
+                    appAutofocus></textarea>
+
           <div class="modal-footer">
-            <button class="btn-ghost" (click)="showConvertModal.set(false)">Cancel</button>
-            <button class="btn-primary" (click)="convertToTask()" [disabled]="converting() || !convertForm.title.trim()">
-              {{ converting() ? 'Creating…' : 'Create Task' }}
+            @if (e.id && e.canEdit) {
+              @if (confirmDelete()) {
+                <span class="confirm">Delete this note?</span>
+                <button class="btn btn-danger btn-sm" (click)="remove()">Delete</button>
+                <button class="btn btn-sm" (click)="confirmDelete.set(false)">Keep</button>
+              } @else {
+                <button class="btn btn-danger-ghost btn-sm" (click)="confirmDelete.set(true)"><app-icon name="trash" /> Delete</button>
+              }
+            }
+            <span class="spacer"></span>
+            @if (e.updatedAt) { <span class="hint">Edited {{ e.updatedAt | date: 'MMM d, h:mm a' }}</span> }
+            <button class="btn btn-sm" (click)="openConvert()" [disabled]="!e.content.trim()">
+              <app-icon name="check-square" /> Convert to task
             </button>
           </div>
         </div>
       </div>
-    </div>
+    }
+
+    <!-- Convert to task -->
+    @if (convert(); as c) {
+      <div class="overlay" (click)="convert.set(null)">
+        <form class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="conv-title"
+              (click)="$event.stopPropagation()" (ngSubmit)="createTask()">
+          <div class="modal-header">
+            <h2 id="conv-title">Create task from note</h2>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="convert.set(null)" aria-label="Close"><app-icon name="x" /></button>
+          </div>
+          <div class="modal-body">
+            @if (convertError()) { <div class="alert alert-error" role="alert"><app-icon name="alert" /> {{ convertError() }}</div> }
+            <div class="field">
+              <label class="label" for="c-title">Title <span class="req">*</span></label>
+              <input id="c-title" class="input" name="title" [(ngModel)]="c.title" maxlength="255" required appAutofocus />
+            </div>
+            <div class="field">
+              <label class="label" for="c-desc">Description</label>
+              <textarea id="c-desc" class="textarea" name="desc" [(ngModel)]="c.description" rows="4"></textarea>
+            </div>
+            <div class="field">
+              <label class="label" for="c-assignee">Assignee</label>
+              <select id="c-assignee" class="select" name="assignee" [(ngModel)]="c.assignee">
+                <option [ngValue]="null">Unassigned</option>
+                @for (m of members(); track m.user.id) { <option [ngValue]="m.user.id">{{ name(m.user) }}</option> }
+              </select>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn" (click)="convert.set(null)">Cancel</button>
+            <button type="submit" class="btn btn-primary" [disabled]="converting() || !c.title.trim()">
+              @if (converting()) { <span class="spinner"></span> } Create task
+            </button>
+          </div>
+        </form>
+      </div>
+    }
   `,
   styles: [`
-    .page { font-family:var(--sans); }
-    .page-header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:28px; }
-    h1 { font-family:var(--mono); font-size:26px; font-weight:700; color:var(--text); }
-    .subtitle { color:var(--muted); font-size:12px; margin-top:4px; }
-    .btn-primary { background:var(--accent); color:#fff; border:none; border-radius:9px; padding:10px 20px; font-family:var(--sans); font-size:12px; font-weight:600; cursor:pointer; transition:background 0.15s; }
-    .btn-primary:hover { background:#ff1f42; }
-    .btn-primary:disabled { opacity:0.4; cursor:not-allowed; }
+    .search { width: 220px; }
+    .import, .alert-error { margin-bottom: 20px; align-items: center; }
+    .import span { flex: 1; }
+    .retry { margin-left: auto; }
+    .group-label { font-size: var(--text-xs); font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; margin: 8px 0 10px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-bottom: 24px; }
+    .sk { height: 150px; border-radius: var(--radius-lg); }
+    .no-match { text-align: center; padding: 32px; }
 
-    .notes-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
-    .note-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; cursor:pointer; transition:all 0.15s; position:relative; min-height:140px; display:flex; flex-direction:column; justify-content:space-between; }
-    .note-card:hover { transform:translateY(-2px); box-shadow:0 8px 24px rgba(0,0,0,0.25); }
-    .pin-badge { position:absolute; top:10px; right:10px; font-size:12px; }
-    .note-content { font-size:13px; color:var(--text); line-height:1.6; flex:1; overflow:hidden; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; white-space:pre-wrap; word-break:break-word; }
-    .note-footer { display:flex; align-items:center; justify-content:space-between; margin-top:12px; padding-top:10px; border-top:1px solid var(--border); }
-    .note-date { font-size:10px; color:var(--muted); font-family:var(--mono); }
-    .to-task-btn { background:var(--accent-dim); border:1px solid rgba(255,59,92,0.25); color:var(--accent); border-radius:6px; padding:3px 9px; font-size:10px; font-weight:600; cursor:pointer; }
-    .to-task-btn:hover { background:rgba(255,59,92,0.2); }
+    .note {
+      display: flex; flex-direction: column; gap: 12px; min-height: 140px; padding: 16px;
+      text-align: left; transition: box-shadow var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast);
+    }
+    .note:hover { box-shadow: var(--shadow); border-color: var(--border-strong); }
+    .note-text {
+      flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.6; color: var(--text);
+      display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .note-foot { display: flex; align-items: center; gap: 8px; }
+    .note-meta { font-size: var(--text-xs); color: var(--text-3); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pin { color: var(--primary); }
 
-    .empty-state { text-align:center; padding:80px 0; }
-    .empty-icon { font-size:48px; margin-bottom:16px; opacity:0.3; }
-    .empty-state p { color:var(--muted); font-size:14px; margin-bottom:20px; }
+    [data-color='yellow'] { background: #fefce8; border-color: #fde68a; }
+    [data-color='green'] { background: #f0fdf4; border-color: #bbf7d0; }
+    [data-color='blue'] { background: #eff6ff; border-color: #bfdbfe; }
+    [data-color='purple'] { background: #faf5ff; border-color: #e9d5ff; }
+    [data-color='red'] { background: #fef2f2; border-color: #fecaca; }
 
-    .modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.75); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; z-index:1000; padding:20px; }
+    .editor { max-width: 720px; display: flex; flex-direction: column; overflow: hidden; }
+    .editor-bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    .editor-bar .on { color: var(--primary); background: var(--primary-soft); }
+    .colors { display: flex; gap: 6px; padding-left: 4px; }
+    .swatch {
+      width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-strong); padding: 0;
+      background: #fff; position: relative;
+    }
+    .swatch[data-color='yellow'] { background: #fde68a; }
+    .swatch[data-color='green'] { background: #bbf7d0; }
+    .swatch[data-color='blue'] { background: #bfdbfe; }
+    .swatch[data-color='purple'] { background: #e9d5ff; }
+    .swatch[data-color='red'] { background: #fecaca; }
+    .swatch[aria-checked='true'] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--primary); }
+    .spacer { flex: 1; }
+    .save-state { font-size: var(--text-xs); }
+    .editor-text {
+      width: 100%; min-height: 320px; border: 0; resize: vertical; padding: 20px 24px;
+      background: transparent; font-size: var(--text-md); line-height: 1.7; outline: none;
+    }
+    .editor-text[readonly] { color: var(--text-2); }
+    .editor .modal-footer { background: transparent; flex-wrap: wrap; }
+    .confirm { font-size: var(--text-sm); font-weight: 600; color: var(--danger); }
 
-    .note-modal { background:var(--surface); border:1px solid var(--border); border-radius:16px; width:100%; max-width:660px; display:flex; flex-direction:column; height:520px; box-shadow:0 20px 60px rgba(0,0,0,0.5); }
-    .note-toolbar { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--border); flex-shrink:0; }
-    .color-picker { display:flex; gap:7px; }
-    .color-dot { width:16px; height:16px; border-radius:50%; border:2px solid transparent; cursor:pointer; transition:all 0.15s; padding:0; }
-    .color-dot:hover { transform:scale(1.2); }
-    .color-dot.selected { border-color:var(--text); }
-    .toolbar-actions { display:flex; gap:6px; align-items:center; }
-    .tool-btn { background:var(--bg); border:1px solid var(--border); border-radius:7px; padding:5px 10px; font-size:11px; font-weight:500; cursor:pointer; color:var(--muted); transition:all 0.15s; font-family:var(--sans); }
-    .tool-btn:hover { border-color:var(--accent); color:var(--text); }
-    .tool-btn.active { background:rgba(255,200,0,0.1); border-color:rgba(255,200,0,0.4); color:#f0b429; }
-    .tool-btn.convert-btn { background:var(--accent-dim); border-color:rgba(255,59,92,0.3); color:var(--accent); }
-    .tool-btn.delete-btn:hover { background:rgba(255,59,92,0.1); border-color:rgba(255,59,92,0.3); color:var(--accent); }
-    .note-textarea { flex:1; width:100%; resize:none; border:none; outline:none; background:transparent; padding:20px; color:var(--text); font-family:var(--sans); font-size:14px; line-height:1.7; }
-    .note-textarea::placeholder { color:var(--muted); }
-    .note-statusbar { display:flex; justify-content:space-between; padding:8px 16px; border-top:1px solid var(--border); font-size:10px; color:var(--muted); font-family:var(--mono); flex-shrink:0; }
-    .saving { color:var(--accent); }
-
-    .convert-modal { background:var(--surface); border:1px solid var(--border); border-radius:16px; width:100%; max-width:500px; box-shadow:0 20px 60px rgba(0,0,0,0.5); }
-    .modal-header { display:flex; align-items:center; justify-content:space-between; padding:18px 22px 14px; border-bottom:1px solid var(--border); }
-    .modal-header h2 { font-family:var(--mono); font-size:15px; font-weight:700; color:var(--text); }
-    .modal-close { background:transparent; border:none; color:var(--muted); font-size:18px; cursor:pointer; }
-    .modal-body { padding:18px 22px; display:flex; flex-direction:column; gap:14px; }
-    .modal-footer { display:flex; justify-content:flex-end; gap:10px; padding:14px 22px; border-top:1px solid var(--border); }
-
-    .note-preview { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:12px; }
-    .note-preview-label { font-size:10px; color:var(--muted); font-family:var(--mono); text-transform:uppercase; letter-spacing:1px; margin-bottom:6px; }
-    .note-preview-text { font-size:12px; color:var(--muted); line-height:1.5; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; }
-
-    .field { display:flex; flex-direction:column; gap:5px; flex:1; }
-    .field-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-    label { font-size:10px; font-weight:700; color:var(--muted); letter-spacing:0.5px; text-transform:uppercase; font-family:var(--mono); }
-    .req { color:var(--accent); }
-    .input { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:9px 12px; color:var(--text); font-family:var(--sans); font-size:12px; outline:none; transition:border-color 0.15s; width:100%; }
-    .input:focus { border-color:var(--accent); }
-    .input::placeholder { color:var(--muted); }
-    .textarea { resize:vertical; min-height:60px; }
-
-    .error-msg { background:var(--accent-dim); border:1px solid rgba(255,59,92,0.3); color:var(--accent); border-radius:8px; padding:10px 14px; font-size:12px; }
-    .success-msg { background:rgba(34,197,94,0.1); border:1px solid rgba(34,197,94,0.25); color:#22c55e; border-radius:8px; padding:10px 14px; font-size:12px; }
-    .btn-ghost { background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:9px; padding:9px 18px; font-family:var(--sans); font-size:12px; cursor:pointer; }
-    .btn-ghost:hover { border-color:var(--accent); color:var(--accent); }
+    @media (max-width: 640px) {
+      .toolbar, .search { width: 100%; }
+      .search { flex: 1; }
+    }
   `],
 })
-export class NotesComponent implements OnInit {
+export class NotesComponent {
+  private noteService = inject(NoteService);
+  private taskService = inject(TaskService);
+  private facilities = inject(FacilityService);
+  private toast = inject(ToastService);
+  private router = inject(Router);
+
+  readonly colors: NoteColor[] = ['default', 'yellow', 'green', 'blue', 'purple', 'red'];
+
   notes = signal<Note[]>([]);
-  activeNote = signal<Note | null>(null);
-  draftContent = '';
-  showConvertModal = signal(false);
-  noteSaving = signal(false);
+  members = signal<Member[]>([]);
+  loading = signal(true);
+  loadError = signal('');
+  query = signal('');
+  legacyCount = signal(this.noteService.legacyNotes().length);
+  importing = signal(false);
+
+  editor = signal<Editor | null>(null);
+  saveState = signal('');
+  confirmDelete = signal(false);
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private inFlight = false;
+  private pending: Editor | null = null;
+
+  convert = signal<{ title: string; description: string; assignee: number | null } | null>(null);
   converting = signal(false);
   convertError = signal('');
-  convertSuccess = signal(false);
-  private saveTimer: any;
 
-  noteColors = ['#2a2a32', '#ff3b5c', '#f0b429', '#22c55e', '#06b6d4', '#8b5cf6'];
+  workspaceName = computed(() => this.facilities.selectedFacility()?.name ?? 'this workspace');
+  filtered = computed(() => {
+    const q = this.query().trim().toLowerCase();
+    return q ? this.notes().filter((n) => n.content.toLowerCase().includes(q)) : this.notes();
+  });
+  groups = computed(() => [
+    { label: 'Pinned', items: this.filtered().filter((n) => n.pinned) },
+    { label: 'Others', items: this.filtered().filter((n) => !n.pinned) },
+  ]);
 
-  convertForm: {
-    title: string;
-    description: string;
-    assigned_to: string;
-    status: TaskStatus;
-    due_date: string;
-    estimated_minutes: number | null;
-  } = { title: '', description: '', assigned_to: '', status: 'todo', due_date: '', estimated_minutes: null };
-
-  wordCount = computed(() =>
-    this.draftContent.trim() ? this.draftContent.trim().split(/\s+/).length : 0
-  );
-
-  constructor(private taskService: TaskService) {}
-
-  ngOnInit() { this.loadNotes(); }
-
-  loadNotes() {
-    try {
-      const raw = localStorage.getItem('meetai_notes');
-      const data: Note[] = raw ? JSON.parse(raw) : [];
-      data.sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      });
-      this.notes.set(data);
-    } catch { this.notes.set([]); }
-  }
-
-  saveNotes(notes: Note[]) {
-    localStorage.setItem('meetai_notes', JSON.stringify(notes));
-  }
-
-  createNote() {
-    const note: Note = {
-      id: Date.now().toString(),
-      content: '',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      pinned: false,
-      color: '#2a2a32',
-    };
-    const updated = [note, ...this.notes()];
-    this.notes.set(updated);
-    this.saveNotes(updated);
-    this.activeNote.set({ ...note });
-    this.draftContent = '';
-  }
-
-  openNote(note: Note) {
-    this.activeNote.set({ ...note });
-    this.draftContent = note.content;
-  }
-
-  closeNote() {
-    clearTimeout(this.saveTimer);
-    this.flushSave();
-    this.activeNote.set(null);
-  }
-
-  onNoteChange() {
-    clearTimeout(this.saveTimer);
-    this.noteSaving.set(true);
-    this.saveTimer = setTimeout(() => this.flushSave(), 700);
-  }
-
-  flushSave() {
-    const note = this.activeNote();
-    if (!note) return;
-    const saved: Note = { ...note, content: this.draftContent, updated_at: new Date().toISOString() };
-    this.activeNote.set(saved);
-    const list = this.notes().map(n => n.id === saved.id ? saved : n);
-    list.sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+  constructor() {
+    effect(() => {
+      const id = this.facilities.selectedFacility()?.id;
+      if (id) untracked(() => this.load());
     });
-    this.notes.set(list);
-    this.saveNotes(list);
-    this.noteSaving.set(false);
   }
 
-  deleteNote() {
-    const note = this.activeNote();
-    if (!note) return;
-    const updated = this.notes().filter(n => n.id !== note.id);
-    this.notes.set(updated);
-    this.saveNotes(updated);
-    this.activeNote.set(null);
+  load() {
+    const id = this.facilities.selectedId();
+    if (!id) return;
+    this.loading.set(true);
+    this.loadError.set('');
+    this.noteService.list(id).subscribe({
+      next: (n) => { this.notes.set(n); this.loading.set(false); },
+      error: (err) => { this.loadError.set(apiError(err, 'Could not load notes.')); this.loading.set(false); },
+    });
+    this.facilities.members(id).subscribe({ next: (m) => this.members.set(m) });
+  }
+
+  // ── Editor ───────────────────────────────────────────────
+  openNew() {
+    this.confirmDelete.set(false);
+    this.saveState.set('');
+    this.editor.set({ id: null, content: '', pinned: false, color: 'default', canEdit: true, author: null, updatedAt: null });
+  }
+
+  open(n: Note) {
+    this.confirmDelete.set(false);
+    this.saveState.set('');
+    this.editor.set({
+      id: n.id, content: n.content, pinned: n.pinned, color: n.color,
+      canEdit: n.can_edit, author: n.author_detail, updatedAt: n.updated_at,
+    });
+  }
+
+  scheduleSave() {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveState.set('Unsaved changes');
+    this.saveTimer = setTimeout(() => this.flush(), 800);
+  }
+
+  /**
+   * Saves an editor's contents. New notes are only created once they have text.
+   * Works on the editor object itself, so a save that finishes after the editor
+   * was closed still catches up with the last keystrokes.
+   */
+  private flush(e: Editor | null = this.editor()) {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+    if (!e || !e.canEdit) return;
+    if (this.inFlight) { this.pending = e; return; }
+    if (!e.id && !e.content.trim()) return;
+    const body = { content: e.content, pinned: e.pinned, color: e.color };
+    this.inFlight = true;
+    this.saveState.set('Saving…');
+    const req = e.id
+      ? this.noteService.update(e.id, body)
+      : this.noteService.create({ ...body, facility: this.facilities.selectedId()! });
+    req.subscribe({
+      next: (n) => {
+        this.inFlight = false;
+        e.id = n.id;
+        e.updatedAt = n.updated_at;
+        this.upsert(n);
+        const changed = e.content !== n.content || e.pinned !== n.pinned || e.color !== n.color;
+        const next = this.pending;
+        this.pending = null;
+        if (changed) this.flush(e);
+        else if (next && next !== e) this.flush(next);
+        else this.saveState.set('Saved');
+      },
+      error: (err) => {
+        this.inFlight = false;
+        this.pending = null;
+        this.saveState.set('Not saved');
+        this.toast.error(apiError(err, 'Could not save the note.'));
+      },
+    });
+  }
+
+  close() {
+    const e = this.editor();
+    if (e?.canEdit && this.saveState() && this.saveState() !== 'Saved') this.flush(e);
+    this.editor.set(null);
   }
 
   togglePin() {
-    const note = this.activeNote();
-    if (!note) return;
-    const pinned: Note = { ...note, pinned: !note.pinned };
-    this.activeNote.set(pinned);
-    const list = this.notes().map(n => n.id === pinned.id ? pinned : n);
-    list.sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-    });
-    this.notes.set(list);
-    this.saveNotes(list);
+    const e = this.editor();
+    if (!e) return;
+    e.pinned = !e.pinned;
+    this.flush(e);
   }
 
-  setColor(color: string) {
-    const note = this.activeNote();
-    if (!note) return;
-    const colored: Note = { ...note, color };
-    this.activeNote.set(colored);
-    this.notes.set(this.notes().map(n => n.id === colored.id ? colored : n));
-    this.saveNotes(this.notes());
+  setColor(c: NoteColor) {
+    const e = this.editor();
+    if (!e) return;
+    e.color = c;
+    this.flush(e);
   }
 
-  quickToTask(note: Note) {
-    this.activeNote.set({ ...note });
-    this.draftContent = note.content;
-    this.openConvertModal();
-  }
-
-  openConvertModal() {
-    const note = this.activeNote();
-    const firstLine = note?.content?.split('\n')[0]?.trim() || '';
-    this.convertForm = {
-      title: firstLine.slice(0, 100) || 'Task from note',
-      description: note?.content || '',
-      assigned_to: '',
-      status: 'todo',
-      due_date: '',
-      estimated_minutes: null,
-    };
-    this.convertError.set('');
-    this.convertSuccess.set(false);
-    this.showConvertModal.set(true);
-  }
-
-  convertToTask() {
-    if (!this.convertForm.title.trim()) return;
-    this.converting.set(true);
-    this.convertError.set('');
-    this.taskService.createTask({
-      title: this.convertForm.title.trim(),
-      description: this.convertForm.description.trim(),
-      assigned_to: this.convertForm.assigned_to.trim(),
-      status: this.convertForm.status,
-      due_date: this.convertForm.due_date || null,
-      estimated_minutes: this.convertForm.estimated_minutes || null,
-    }).subscribe({
+  remove() {
+    const e = this.editor();
+    if (!e?.id) return;
+    const id = e.id;
+    this.noteService.delete(id).subscribe({
       next: () => {
-        this.converting.set(false);
-        this.convertSuccess.set(true);
-        setTimeout(() => this.showConvertModal.set(false), 2000);
+        this.notes.update((list) => list.filter((n) => n.id !== id));
+        this.editor.set(null);
+        this.toast.show('Note deleted');
       },
-      error: () => {
-        this.convertError.set('Failed to create task. Please try again.');
-        this.converting.set(false);
-      },
+      error: (err) => this.toast.error(apiError(err, 'Could not delete the note.')),
     });
   }
 
-  formatDate(iso: string): string {
-    const d = new Date(iso);
-    const diff = Date.now() - d.getTime();
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  private upsert(n: Note) {
+    this.notes.update((list) => {
+      const rest = list.filter((x) => x.id !== n.id);
+      return [n, ...rest].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at));
+    });
   }
+
+  // ── Convert to task ──────────────────────────────────────
+  openConvert() {
+    const e = this.editor();
+    if (!e) return;
+    const [first, ...rest] = e.content.trim().split('\n');
+    this.convertError.set('');
+    this.convert.set({ title: first.replace(/^#+\s*/, '').slice(0, 255), description: rest.join('\n').trim(), assignee: null });
+  }
+
+  createTask() {
+    const c = this.convert();
+    if (!c?.title.trim()) return;
+    this.converting.set(true);
+    this.taskService.create({
+      title: c.title.trim(), description: c.description, assignee: c.assignee,
+      status: 'todo', facility: this.facilities.selectedId(),
+    }).subscribe({
+      next: (t) => {
+        this.converting.set(false);
+        this.convert.set(null);
+        this.toast.show(`Created task #${t.id}`, 'success', { label: 'View board', run: () => this.router.navigate(['/tasks']) });
+      },
+      error: (err) => { this.convertError.set(apiError(err)); this.converting.set(false); },
+    });
+  }
+
+  // ── Import notes that were saved only in this browser ───
+  /** One at a time; each note leaves browser storage as soon as it's on the server. */
+  importLegacy() {
+    const facility = this.facilities.selectedId();
+    if (!facility) return;
+    this.importing.set(true);
+    let imported = 0;
+    const next = () => {
+      const [note, ...rest] = this.noteService.legacyNotes();
+      if (!note) {
+        this.noteService.clearLegacyNotes();
+        this.legacyCount.set(0);
+        this.importing.set(false);
+        this.toast.show(`Imported ${imported} ${imported === 1 ? 'note' : 'notes'}`);
+        return;
+      }
+      this.noteService.create({ facility, content: note.content, pinned: !!note.pinned }).subscribe({
+        next: (n) => {
+          imported++;
+          this.noteService.setLegacyNotes(rest);
+          this.legacyCount.set(rest.length);
+          this.upsert(n);
+          next();
+        },
+        error: (err) => {
+          this.importing.set(false);
+          this.toast.error(apiError(err, `Import stopped after ${imported}. The rest are still in this browser; try again.`));
+        },
+      });
+    };
+    next();
+  }
+
+  /** Escape closes the top-most dialog. */
+  @HostListener('document:keydown.escape')
+  onEscape() {
+    if (this.convert()) this.convert.set(null);
+    else if (this.editor()) this.close();
+  }
+
+  name = displayName;
+  ini = initials;
 }

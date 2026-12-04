@@ -1,43 +1,32 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { Task, PaginatedResponse, TaskStatus } from '../models/models';
-import { FacilityService } from './facility.service';
+import { Task } from '../models/models';
 import { environment } from '../../../environments/environment';
 
 const API = environment.apiUrl + '/api/tasks';
 
+export type TaskInput = Partial<Pick<Task,
+  'title' | 'description' | 'status' | 'due_date' | 'estimated_minutes' | 'assignee' | 'facility'>>;
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
-  private facilityService = inject(FacilityService);
   constructor(private http: HttpClient) {}
 
-  getTasks(status?: TaskStatus): Observable<PaginatedResponse<Task>> {
-    let params = new HttpParams();
-    if (status) params = params.set('status', status);
-    
-    const facilityId = this.facilityService.getSelectedFacilityId();
-    if (facilityId) params = params.set('facility', facilityId.toString());
-
-    return this.http.get<PaginatedResponse<Task>>(`${API}/`, { params });
+  list(facilityId: number): Observable<Task[]> {
+    const params = new HttpParams().set('facility', facilityId);
+    return this.http.get<Task[]>(`${API}/`, { params });
   }
 
-  createTask(task: Partial<Task>): Observable<Task> {
-    const facilityId = this.facilityService.getSelectedFacilityId();
-    const data = { ...task };
-    if (facilityId) data.facility = facilityId;
-    return this.http.post<Task>(`${API}/`, data);
+  create(task: TaskInput): Observable<Task> {
+    return this.http.post<Task>(`${API}/`, task);
   }
 
-  updateTask(id: number, changes: Partial<Task>): Observable<Task> {
+  update(id: number, changes: TaskInput): Observable<Task> {
     return this.http.patch<Task>(`${API}/${id}/`, changes);
   }
 
-  deleteTask(id: number): Observable<void> {
+  delete(id: number): Observable<void> {
     return this.http.delete<void>(`${API}/${id}/`);
-  }
-
-  updateTaskStatus(id: number, status: TaskStatus): Observable<Task> {
-    return this.updateTask(id, { status });
   }
 }

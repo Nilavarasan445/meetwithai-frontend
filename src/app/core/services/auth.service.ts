@@ -1,9 +1,10 @@
-import { Injectable, signal, computed } from '@angular/core';
+import { Injectable, signal, computed, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { tap, catchError, throwError } from 'rxjs';
 import { AuthResponse, User } from '../models/models';
 import { environment } from '../../../environments/environment';
+import { FacilityService } from './facility.service';
 
 const API = environment.apiUrl + '/api/auth';
 
@@ -12,6 +13,7 @@ export class AuthService {
   private _user = signal<User | null>(this.loadUser());
   readonly user = this._user.asReadonly();
   readonly isLoggedIn = computed(() => !!this._user());
+  private facilities = inject(FacilityService);
 
   constructor(private http: HttpClient, private router: Router) {}
 
@@ -39,12 +41,14 @@ export class AuthService {
   logout() {
     const refresh = localStorage.getItem('meetai_refresh');
     if (refresh) {
-      this.http.post(`${API}/logout/`, { refresh }).subscribe();
+      // Best effort: the local sign-out below happens either way.
+      this.http.post(`${API}/logout/`, { refresh }).subscribe({ error: () => {} });
     }
     localStorage.removeItem('meetai_access');
     localStorage.removeItem('meetai_refresh');
     localStorage.removeItem('meetai_user');
-    localStorage.removeItem('selectedFacility');
+    this.facilities.select(null);
+    this.facilities.facilities.set([]);
     this._user.set(null);
     this.router.navigate(['/auth/login']);
   }
