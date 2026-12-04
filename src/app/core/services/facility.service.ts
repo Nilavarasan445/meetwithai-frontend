@@ -12,6 +12,8 @@ export class FacilityService {
   readonly facilities = signal<Facility[]>([]);
   readonly loaded = signal(false);
   readonly selectedFacility = signal<Facility | null>(this.loadSaved());
+  /** Changes only when a different workspace is picked, not when its details refresh. */
+  readonly currentId = computed(() => this.selectedFacility()?.id ?? null);
   readonly myRole = computed<Role | null>(() => this.selectedFacility()?.my_role ?? null);
 
   constructor(private http: HttpClient) {}

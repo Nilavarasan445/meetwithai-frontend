@@ -1,11 +1,14 @@
-import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { AuthService } from '../../core/services/auth.service';
+import { DiscussionService } from '../../core/services/discussion.service';
 import { FacilityService } from '../../core/services/facility.service';
 import { NoteService } from '../../core/services/note.service';
 import { TaskService } from '../../core/services/task.service';
-import { Member, Note, NoteColor, apiError, displayName, initials } from '../../core/models/models';
+import { Member, Note, NoteColor, Thread, apiError, displayName, initials, noteBody, noteTitle } from '../../core/models/models';
 import { AutofocusDirective } from '../../shared/autofocus.directive';
 import { IconComponent } from '../../shared/icon.component';
 import { ToastService } from '../../shared/toast';
@@ -23,7 +26,7 @@ interface Editor {
 @Component({
   selector: 'app-notes',
   standalone: true,
-  imports: [FormsModule, DatePipe, IconComponent, AutofocusDirective],
+  imports: [FormsModule, DatePipe, RouterLink, IconComponent, AutofocusDirective],
   template: `
     <div class="page">
       <div class="page-header">
@@ -37,7 +40,30 @@ interface Editor {
             <input class="input input-sm" type="search" placeholder="Search notes" aria-label="Search notes"
                    [ngModel]="query()" (ngModelChange)="query.set($event)" />
           </div>
-          <button class="btn btn-primary" (click)="openNew()"><app-icon name="plus" /> New note</button>
+          <div class="segmented" role="group" aria-label="Filter notes">
+            <button [attr.aria-pressed]="scope() === 'all'" (click)="scope.set('all')">All</button>
+            <button [attr.aria-pressed]="scope() === 'mine'" (click)="scope.set('mine')">Mine</button>
+          </div>
+          <div class="new-wrap">
+            <div class="split">
+              <button class="btn btn-primary split-main" (click)="openNew()"><app-icon name="plus" /> New note</button>
+              <button class="btn btn-primary split-more" (click)="templatesOpen.set(!templatesOpen()); $event.stopPropagation()"
+                      aria-label="New note from a template" aria-haspopup="menu" [attr.aria-expanded]="templatesOpen()">
+                <app-icon name="chevron-down" />
+              </button>
+            </div>
+            @if (templatesOpen()) {
+              <div class="menu templates" role="menu" (click)="$event.stopPropagation()">
+                <div class="menu-label">Start from a template</div>
+                @for (t of templates; track t.name) {
+                  <button class="menu-item" role="menuitem" (click)="openNew(t.content)">
+                    <app-icon name="file-text" [size]="15" />
+                    <span class="tpl"><strong>{{ t.name }}</strong><span class="hint">{{ t.hint }}</span></span>
+                  </button>
+                }
+              </div>
+            }
+          </div>
         </div>
       </div>
 
@@ -77,7 +103,8 @@ interface Editor {
             <div class="grid">
               @for (n of group.items; track n.id) {
                 <button class="note card" [attr.data-color]="n.color" (click)="open(n)">
-                  <span class="note-text">{{ n.content || 'Empty note' }}</span>
+                  <span class="note-title">{{ title(n.content) }}</span>
+                  @if (body(n.content); as b) { <span class="note-text">{{ b }}</span> } @else { <span class="note-text"></span> }
                   <span class="note-foot">
                     <span class="avatar avatar-sm" aria-hidden="true">{{ ini(n.author_detail) }}</span>
                     <span class="note-meta">{{ name(n.author_detail) }} · {{ n.updated_at | date: 'MMM d' }}</span>
@@ -89,7 +116,9 @@ interface Editor {
           }
         } @empty {}
         @if (!filtered().length) {
-          <p class="no-match subtle">No notes match “{{ query() }}”.</p>
+          <p class="no-match subtle">
+            @if (query()) { No notes match “{{ query() }}”. } @else { You haven't written any notes here yet. }
+          </p>
         }
       }
     </div>
@@ -116,12 +145,31 @@ interface Editor {
             }
             <span class="spacer"></span>
             <span class="save-state subtle" aria-live="polite">{{ saveState() }}</span>
+            @if (e.id) {
+              <button class="btn btn-ghost btn-icon btn-sm" (click)="copyLink(e.id)" aria-label="Copy link to this note" title="Copy link">
+                <app-icon name="link" />
+              </button>
+            }
             <button class="btn btn-ghost btn-icon btn-sm" (click)="close()" aria-label="Close"><app-icon name="x" /></button>
           </div>
 
           <textarea class="editor-text" [(ngModel)]="e.content" (ngModelChange)="scheduleSave()" [readonly]="!e.canEdit"
-                    placeholder="Start typing… the first line becomes the task title if you convert it." aria-label="Note text"
-                    appAutofocus></textarea>
+                    placeholder="Start typing… the first line becomes the title." aria-label="Note text"
+                    appAutofocus="end-of-first-line"></textarea>
+
+          @if (e.id) {
+            <div class="discussed">
+              <app-icon name="messages" [size]="14" />
+              @if (threads().length) {
+                <span>Discussed in</span>
+                @for (th of threads(); track th.id; let last = $last) {
+                  <a [routerLink]="['/discussions', th.id]">{{ th.title }}</a>@if (!last) {<span>,</span>}
+                }
+              } @else {
+                <span class="subtle">Not in any discussion yet.</span>
+              }
+            </div>
+          }
 
           <div class="modal-footer">
             @if (e.id && e.canEdit) {
@@ -135,6 +183,9 @@ interface Editor {
             }
             <span class="spacer"></span>
             @if (e.updatedAt) { <span class="hint">Edited {{ e.updatedAt | date: 'MMM d, h:mm a' }}</span> }
+            @if (e.id) {
+              <button class="btn btn-sm" (click)="discuss(e.id)"><app-icon name="messages" /> Discuss</button>
+            }
             <button class="btn btn-sm" (click)="openConvert()" [disabled]="!e.content.trim()">
               <app-icon name="check-square" /> Convert to task
             </button>
@@ -195,9 +246,10 @@ interface Editor {
       text-align: left; transition: box-shadow var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast);
     }
     .note:hover { box-shadow: var(--shadow); border-color: var(--border-strong); }
+    .note-title { font-weight: 650; font-size: var(--text-base); line-height: 1.4; overflow-wrap: anywhere; }
     .note-text {
       flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.6; color: var(--text);
-      display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden;
+      display: -webkit-box; -webkit-line-clamp: 6; color: var(--text-2); -webkit-box-orient: vertical; overflow: hidden;
     }
     .note-foot { display: flex; align-items: center; gap: 8px; }
     .note-meta { font-size: var(--text-xs); color: var(--text-3); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -232,6 +284,18 @@ interface Editor {
     .editor-text[readonly] { color: var(--text-2); }
     .editor .modal-footer { background: transparent; flex-wrap: wrap; }
     .confirm { font-size: var(--text-sm); font-weight: 600; color: var(--danger); }
+    .discussed {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 24px;
+      border-top: 1px solid var(--border); font-size: var(--text-sm); color: var(--text-2);
+    }
+    .discussed a { font-weight: 600; }
+    .new-wrap { position: relative; }
+    .split { display: inline-flex; }
+    .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+    .split-more { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 8px; border-left: 1px solid rgba(255,255,255,0.3); }
+    .templates { right: 0; top: calc(100% + 6px); width: 280px; }
+    .tpl { display: flex; flex-direction: column; gap: 1px; }
+    .tpl .hint { font-weight: 400; }
 
     @media (max-width: 640px) {
       .toolbar, .search { width: 100%; }
@@ -245,7 +309,12 @@ export class NotesComponent {
   private facilities = inject(FacilityService);
   private toast = inject(ToastService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
+  private auth = inject(AuthService);
+  private discussions = inject(DiscussionService);
+  private destroyRef = inject(DestroyRef);
 
+  readonly templates = TEMPLATES;
   readonly colors: NoteColor[] = ['default', 'yellow', 'green', 'blue', 'purple', 'red'];
 
   notes = signal<Note[]>([]);
@@ -253,6 +322,11 @@ export class NotesComponent {
   loading = signal(true);
   loadError = signal('');
   query = signal('');
+  scope = signal<'all' | 'mine'>('all');
+  templatesOpen = signal(false);
+  threads = signal<Thread[]>([]);
+  /** Note id from ?note=, opened once the notes have loaded. */
+  private linkedNote = signal<number | null>(null);
   legacyCount = signal(this.noteService.legacyNotes().length);
   importing = signal(false);
 
@@ -270,7 +344,9 @@ export class NotesComponent {
   workspaceName = computed(() => this.facilities.selectedFacility()?.name ?? 'this workspace');
   filtered = computed(() => {
     const q = this.query().trim().toLowerCase();
-    return q ? this.notes().filter((n) => n.content.toLowerCase().includes(q)) : this.notes();
+    const myId = this.auth.user()?.id;
+    return this.notes().filter((n) =>
+      (this.scope() === 'all' || n.author === myId) && (!q || n.content.toLowerCase().includes(q)));
   });
   groups = computed(() => [
     { label: 'Pinned', items: this.filtered().filter((n) => n.pinned) },
@@ -279,8 +355,28 @@ export class NotesComponent {
 
   constructor() {
     effect(() => {
-      const id = this.facilities.selectedFacility()?.id;
+      const id = this.facilities.currentId();
       if (id) untracked(() => this.load());
+    });
+
+    // Deep link: /notes?note=7 opens that note.
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const id = Number(params.get('note')) || null;
+      if (id && this.editor()?.id !== id) this.linkedNote.set(id);
+      if (!id && this.editor()?.id) this.close(false);
+    });
+    effect(() => {
+      const id = this.linkedNote();
+      if (!id || this.loading()) return;
+      untracked(() => {
+        this.linkedNote.set(null);
+        const n = this.notes().find((x) => x.id === id);
+        if (n) this.open(n);
+        else {
+          this.toast.error("That note isn't in this workspace.");
+          this.setNoteParam(null);
+        }
+      });
     });
   }
 
@@ -297,10 +393,12 @@ export class NotesComponent {
   }
 
   // ── Editor ───────────────────────────────────────────────
-  openNew() {
+  openNew(content = '') {
+    this.templatesOpen.set(false);
     this.confirmDelete.set(false);
     this.saveState.set('');
-    this.editor.set({ id: null, content: '', pinned: false, color: 'default', canEdit: true, author: null, updatedAt: null });
+    this.threads.set([]);
+    this.editor.set({ id: null, content, pinned: false, color: 'default', canEdit: true, author: null, updatedAt: null });
   }
 
   open(n: Note) {
@@ -310,6 +408,34 @@ export class NotesComponent {
       id: n.id, content: n.content, pinned: n.pinned, color: n.color,
       canEdit: n.can_edit, author: n.author_detail, updatedAt: n.updated_at,
     });
+    this.setNoteParam(n.id);
+    this.loadThreads(n.id);
+  }
+
+  private loadThreads(noteId: number) {
+    this.threads.set([]);
+    const fid = this.facilities.selectedId();
+    if (!fid) return;
+    this.discussions.list(fid, { mentions: `note:${noteId}` }).subscribe({
+      next: (list) => { if (this.editor()?.id === noteId) this.threads.set(list); },
+      error: () => {},
+    });
+  }
+
+  private setNoteParam(id: number | null) {
+    this.router.navigate([], { relativeTo: this.route, queryParams: { note: id }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+
+  discuss(noteId: number) {
+    this.close();
+    this.router.navigate(['/discussions'], { queryParams: { new: 1, tag: `note:${noteId}` } });
+  }
+
+  copyLink(id: number) {
+    navigator.clipboard?.writeText(`${location.origin}/notes?note=${id}`).then(
+      () => this.toast.show('Link copied'),
+      () => this.toast.error('Could not copy the link.'),
+    );
   }
 
   scheduleSave() {
@@ -356,10 +482,11 @@ export class NotesComponent {
     });
   }
 
-  close() {
+  close(updateUrl = true) {
     const e = this.editor();
     if (e?.canEdit && this.saveState() && this.saveState() !== 'Saved') this.flush(e);
     this.editor.set(null);
+    if (updateUrl && e?.id) this.setNoteParam(null);
   }
 
   togglePin() {
@@ -384,6 +511,7 @@ export class NotesComponent {
       next: () => {
         this.notes.update((list) => list.filter((n) => n.id !== id));
         this.editor.set(null);
+        this.setNoteParam(null);
         this.toast.show('Note deleted');
       },
       error: (err) => this.toast.error(apiError(err, 'Could not delete the note.')),
@@ -459,10 +587,39 @@ export class NotesComponent {
   /** Escape closes the top-most dialog. */
   @HostListener('document:keydown.escape')
   onEscape() {
-    if (this.convert()) this.convert.set(null);
+    if (this.templatesOpen()) this.templatesOpen.set(false);
+    else if (this.convert()) this.convert.set(null);
     else if (this.editor()) this.close();
   }
 
+  @HostListener('document:click')
+  onDocClick() { this.templatesOpen.set(false); }
+
   name = displayName;
   ini = initials;
+  title = noteTitle;
+  body = noteBody;
 }
+
+const TEMPLATES: { name: string; hint: string; content: string }[] = [
+  {
+    name: 'Meeting notes', hint: 'Attendees, agenda, decisions, actions',
+    content: 'Meeting: \n\nAttendees:\n- \n\nAgenda:\n1. \n\nNotes:\n- \n\nDecisions:\n- \n\nAction items:\n- [ ] ',
+  },
+  {
+    name: 'Bug report', hint: 'Steps, expected vs actual, environment',
+    content: 'Bug: \n\nSteps to reproduce:\n1. \n2. \n\nExpected:\n\nActual:\n\nEnvironment (browser, OS, version):\n\nLogs / screenshots:\n',
+  },
+  {
+    name: 'Decision record', hint: 'Context, options, decision, consequences',
+    content: 'Decision: \n\nStatus: proposed\n\nContext:\n\nOptions considered:\n1. \n2. \n\nDecision:\n\nConsequences:\n',
+  },
+  {
+    name: 'Daily standup', hint: 'Yesterday, today, blockers',
+    content: 'Standup \u2014 \n\nYesterday:\n- \n\nToday:\n- \n\nBlockers:\n- ',
+  },
+  {
+    name: 'How-to', hint: 'Steps someone else can follow',
+    content: 'How to: \n\nWhen to use this:\n\nSteps:\n1. \n2. \n3. \n\nGotchas:\n- ',
+  },
+];

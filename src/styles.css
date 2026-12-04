@@ -327,6 +327,26 @@ button:disabled { cursor: not-allowed; }
 .menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
 .menu-label { padding: 6px 10px 4px; font-size: var(--text-xs); font-weight: 600; color: var(--text-3); }
 
+/* ── Labels and priority ─────────────────────────────────── */
+.label-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
+  border-radius: 5px; font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis;
+}
+.hue-blue   { background: #eff6ff; color: #1d4ed8; }
+.hue-violet { background: #f5f3ff; color: #6d28d9; }
+.hue-pink   { background: #fdf2f8; color: #be185d; }
+.hue-orange { background: #fff7ed; color: #c2410c; }
+.hue-green  { background: #f0fdf4; color: #15803d; }
+.hue-cyan   { background: #ecfeff; color: #0e7490; }
+.hue-slate  { background: #f1f5f9; color: #334155; }
+.hue-amber  { background: #fffbeb; color: #b45309; }
+.prio-urgent { color: #dc2626; }
+.prio-high   { color: #ea580c; }
+.prio-medium { color: #ca8a04; }
+.prio-low    { color: #64748b; }
+.prio-none   { color: #cbd5e1; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;

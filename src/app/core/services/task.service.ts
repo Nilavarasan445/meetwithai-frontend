@@ -7,7 +7,8 @@ import { environment } from '../../../environments/environment';
 const API = environment.apiUrl + '/api/tasks';
 
 export type TaskInput = Partial<Pick<Task,
-  'title' | 'description' | 'status' | 'due_date' | 'estimated_minutes' | 'assignee' | 'facility'>>;
+  'title' | 'description' | 'status' | 'priority' | 'labels' | 'checklist' |
+  'due_date' | 'estimated_minutes' | 'assignee' | 'facility'>>;
 
 @Injectable({ providedIn: 'root' })
 export class TaskService {

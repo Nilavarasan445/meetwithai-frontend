@@ -29,6 +29,16 @@ export const routes: Routes = [
     loadComponent: () => import('./features/notes/notes.component').then((m) => m.NotesComponent),
   },
   {
+    // One chat page for the list and each conversation; the child routes only carry the id.
+    path: 'discussions',
+    canActivate: [authGuard, facilityGuard],
+    loadComponent: () => import('./features/discussions/thread.component').then((m) => m.ThreadComponent),
+    children: [
+      { path: '', title: 'Discussions · MeetAI', children: [] },
+      { path: ':id', title: 'Discussion · MeetAI', children: [] },
+    ],
+  },
+  {
     path: 'team',
     title: 'Team · MeetAI',
     canActivate: [authGuard, facilityGuard],

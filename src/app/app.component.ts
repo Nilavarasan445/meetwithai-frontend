@@ -2,6 +2,7 @@ import { Component, HostListener, computed, effect, inject, signal } from '@angu
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
+import { DiscussionService } from './core/services/discussion.service';
 import { FacilityService } from './core/services/facility.service';
 import { Facility, displayName, initials } from './core/models/models';
 import { IconComponent } from './shared/icon.component';
@@ -73,6 +74,12 @@ import { ToastsComponent } from './shared/toast';
             </a>
             <a routerLink="/notes" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
               <app-icon name="note" [size]="18" /> Notes
+            </a>
+            <a routerLink="/discussions" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
+              <app-icon name="messages" [size]="18" /> Discussions
+              @if (unread()) {
+                <span class="count unread" [attr.aria-label]="unread() + ' with new messages'">{{ unread() }}</span>
+              }
             </a>
             <a routerLink="/team" routerLinkActive="active" class="nav-item" (click)="navOpen.set(false)">
               <app-icon name="users" [size]="18" /> Team
@@ -159,6 +166,7 @@ import { ToastsComponent } from './shared/toast';
       display: inline-flex; align-items: center; justify-content: center;
     }
     .nav-item.active .count { background: #ccfbf1; color: var(--primary); }
+    .count.unread, .nav-item.active .count.unread { background: var(--primary); color: var(--on-primary); }
 
     .account {
       display: flex; align-items: center; gap: 10px;
@@ -193,7 +201,9 @@ export class AppComponent {
   auth = inject(AuthService);
   facilities = inject(FacilityService);
   private router = inject(Router);
+  private discussions = inject(DiscussionService);
 
+  unread = this.discussions.unread;
   private url = signal(this.router.url);
   navOpen = signal(false);
   switcherOpen = signal(false);
@@ -224,11 +234,22 @@ export class AppComponent {
       if (!this.auth.isLoggedIn()) return;
       this.facilities.refresh().subscribe({
         next: () => {
-          const needsWorkspace = ['/tasks', '/notes', '/team'].some((p) => this.url().startsWith(p));
+          const needsWorkspace = ['/tasks', '/notes', '/team', '/discussions'].some((p) => this.url().startsWith(p));
           if (!this.facilities.selectedFacility() && needsWorkspace) this.router.navigate(['/facilities']);
         },
       });
     }, { allowSignalWrites: true });
+
+    // Unread discussions badge: on workspace change, then every 30 seconds.
+    effect(() => {
+      const id = this.facilities.currentId();
+      if (!id || !this.auth.isLoggedIn()) { this.discussions.unread.set(0); return; }
+      this.discussions.refreshUnread(id);
+    }, { allowSignalWrites: true });
+    setInterval(() => {
+      const id = this.workspace()?.id;
+      if (id && this.auth.isLoggedIn() && !document.hidden) this.discussions.refreshUnread(id);
+    }, 30000);
   }
 
   toggleSwitcher(e: Event) {

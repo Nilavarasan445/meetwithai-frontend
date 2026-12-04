@@ -60,12 +60,38 @@ export interface InviteResult {
 }
 
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type Priority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
+
+export interface ChecklistItem {
+  text: string;
+  done: boolean;
+}
+
+export const PRIORITIES: { value: Priority; label: string; rank: number }[] = [
+  { value: 'urgent', label: 'Urgent', rank: 4 },
+  { value: 'high', label: 'High', rank: 3 },
+  { value: 'medium', label: 'Medium', rank: 2 },
+  { value: 'low', label: 'Low', rank: 1 },
+  { value: 'none', label: 'No priority', rank: 0 },
+];
+export const PRIORITY_RANK: Record<Priority, number> = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
+
+const LABEL_HUES = ['blue', 'violet', 'pink', 'orange', 'green', 'cyan', 'slate', 'amber'];
+/** Stable colour name for a label, so the same label always looks the same. */
+export function labelHue(label: string): string {
+  let h = 0;
+  for (const ch of label) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return LABEL_HUES[h % LABEL_HUES.length];
+}
 
 export interface Task {
   id: number;
   title: string;
   description: string;
   status: TaskStatus;
+  priority: Priority;
+  labels: string[];
+  checklist: ChecklistItem[];
   due_date: string | null;
   estimated_minutes: number | null;
   facility: number | null;
@@ -91,6 +117,50 @@ export interface Note {
   can_edit: boolean;
   created_at: string;
   updated_at: string;
+}
+
+// ── Discussions ─────────────────────────────────────────
+
+export interface Thread {
+  id: number;
+  facility: number;
+  title: string;
+  pinned: boolean;
+  author: number;
+  author_detail: UserSummary;
+  reply_count: number;
+  unread_count: number;
+  excerpt: string;
+  last_post: { author: UserSummary; created_at: string; body: string } | null;
+  /** Only in list results: what the tags in `excerpt` point to. */
+  refs?: RefMap;
+  created_at: string;
+  last_activity_at: string;
+}
+
+export interface Post {
+  id: number;
+  thread: number;
+  author: number;
+  author_detail: UserSummary;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+}
+
+/** What a tag like [[task:12]] points to; missing keys mean "not found in this workspace". */
+export interface RefInfo {
+  kind: 'task' | 'note' | 'user';
+  id: number;
+  title: string;
+  status?: TaskStatus;
+  priority?: Priority;
+}
+export type RefMap = Record<string, RefInfo>;
+
+export interface PostsPayload {
+  posts: Post[];
+  refs: RefMap;
 }
 
 export const ROLE_RANK: Record<Role, number> = { member: 0, admin: 1, owner: 2 };
@@ -122,4 +192,26 @@ export function apiError(err: any, fallback = 'Something went wrong. Please try 
   if (Array.isArray(first) && first.length) return String(first[0]);
   if (typeof first === 'string') return first;
   return fallback;
+}
+
+/** First line of a note, without markdown heading marks. */
+export function noteTitle(content: string): string {
+  const first = (content || '').trim().split('\n', 1)[0].replace(/^#+\s*/, '').trim();
+  return first.slice(0, 80) || 'Untitled note';
+}
+
+/** Note text after its first line. */
+export function noteBody(content: string): string {
+  const parts = (content || '').trim().split('\n');
+  return parts.slice(1).join('\n').trim();
+}
+
+/** Tag text as plain words, for previews. */
+export function stripTags(body: string, refs: RefMap = {}): string {
+  return (body || '').replace(/\[\[(task|note|user):(\d+)\]\]/g, (_m, k, id) => {
+    const r = refs[`${k}:${id}`];
+    if (k === 'task') return r ? `#${id} ${r.title}` : `#${id}`;
+    if (k === 'note') return r ? `“${r.title}”` : 'a note';
+    return r ? `@${r.title}` : '@someone';
+  });
 }
